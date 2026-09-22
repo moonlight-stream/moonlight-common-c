@@ -88,6 +88,10 @@ typedef struct _QUEUED_ASYNC_CALLBACK {
             uint8_t left[DS_EFFECT_PAYLOAD_SIZE];
             uint8_t right[DS_EFFECT_PAYLOAD_SIZE];
         } dsAdaptiveTrigger;
+        struct {
+            uint16_t controllerNumber;
+            LI_CONTROLLER_HAPTIC_EFFECT effect;
+        } controllerHaptics;
     } data;
     LINKED_BLOCKING_QUEUE_ENTRY entry;
 } QUEUED_ASYNC_CALLBACK, *PQUEUED_ASYNC_CALLBACK;
@@ -132,17 +136,18 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
 #define CONN_OKAY_LOSS_RATE 5
 #define CONN_STATUS_SAMPLE_PERIOD 3000
 
-#define PTYPE_REQUEST_IDR_FRAME     0x0302
-#define PTYPE_START_B               0x0307
-#define PTYPE_PERIODIC_PING         0x0200
-#define PTYPE_INPUT_DATA            0x0206
-#define PTYPE_RUMBLE_DATA           0x010b
-#define PTYPE_TERMINATION           0x0109
-#define PTYPE_HDR_INFO              0x010e
-#define PTYPE_RUMBLE_TRIGGER_DATA   0x5500 // Sunshine protocol extension
-#define PTYPE_SET_MOTION_EVENT      0x5501 // Sunshine protocol extension
-#define PTYPE_SET_RGB_LED           0x5502 // Sunshine protocol extension
-#define PTYPE_DS_ADAPTIVE_TRIGGERS  0x5503 // Sunshine protocol extension
+#define PTYPE_REQUEST_IDR_FRAME      0x0302
+#define PTYPE_START_B                0x0307
+#define PTYPE_PERIODIC_PING          0x0200
+#define PTYPE_INPUT_DATA             0x0206
+#define PTYPE_RUMBLE_DATA            0x010b
+#define PTYPE_TERMINATION            0x0109
+#define PTYPE_HDR_INFO               0x010e
+#define PTYPE_RUMBLE_TRIGGER_DATA    0x5500 // Sunshine protocol extension
+#define PTYPE_SET_MOTION_EVENT       0x5501 // Sunshine protocol extension
+#define PTYPE_SET_RGB_LED            0x5502 // Sunshine protocol extension
+#define PTYPE_DS_ADAPTIVE_TRIGGERS   0x5503 // Sunshine protocol extension
+#define PTYPE_SET_CONTROLLER_HAPTICS 0x5505 // Sunshine protocol extension
 
 #define PAYLOAD_REQUEST_IDR_FRAME     "\x00\x00"
 #define PAYLOAD_LEN_REQUEST_IDR_FRAME 2
@@ -884,6 +889,10 @@ static void asyncCallbackThreadFunc(void* context) {
                                                   queuedCb->data.dsAdaptiveTrigger.left,
                                                   queuedCb->data.dsAdaptiveTrigger.right);
             break;
+        case PTYPE_SET_CONTROLLER_HAPTICS:
+            ListenerCallbacks.setControllerHaptics(queuedCb->data.controllerHaptics.controllerNumber,
+                                                   &queuedCb->data.controllerHaptics.effect);
+            break;
         default:
             // Unhandled packet type from queueAsyncCallback()
             LC_ASSERT(false);
@@ -900,7 +909,8 @@ static bool needsAsyncCallback(unsigned short packetType) {
            packetType == PTYPE_SET_MOTION_EVENT ||
            packetType == PTYPE_SET_RGB_LED ||
            packetType == PTYPE_HDR_INFO ||
-           packetType == PTYPE_DS_ADAPTIVE_TRIGGERS;
+           packetType == PTYPE_DS_ADAPTIVE_TRIGGERS ||
+           packetType == PTYPE_SET_CONTROLLER_HAPTICS;
 }
 
 static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLength) {
@@ -953,6 +963,27 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
 
         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.left, DS_EFFECT_PAYLOAD_SIZE);
         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.right, DS_EFFECT_PAYLOAD_SIZE);
+    }
+    else if (ctlHdr->type == PTYPE_SET_CONTROLLER_HAPTICS) {
+        uint8_t gainDb;
+        uint32_t durationUs;
+
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.controllerNumber);
+        BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.target);
+        BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.kind);
+        BbGet8(&bb, &gainDb);
+        queuedCb->data.controllerHaptics.effect.gainDb = (int8_t)gainDb;
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.intensity);
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.frequencyHz);
+        BbGet32(&bb, &durationUs);
+        queuedCb->data.controllerHaptics.effect.durationUs = (int32_t)durationUs;
+        BbGet32(&bb, &queuedCb->data.controllerHaptics.effect.intervalUs);
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.repeatCount);
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.lfoFrequencyHz);
+        BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.lfoDepthPercent);
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.startFrequencyHz);
+        BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.endFrequencyHz);
+        BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.scriptId);
     }
     else {
         // Unhandled packet type from needsAsyncCallback()
