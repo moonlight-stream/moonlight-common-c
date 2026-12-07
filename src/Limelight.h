@@ -112,6 +112,9 @@ void LiInitializeStreamConfiguration(PSTREAM_CONFIGURATION streamConfig);
 #define BUFFER_TYPE_SPS      0x01
 #define BUFFER_TYPE_PPS      0x02
 #define BUFFER_TYPE_VPS      0x03
+// Reserved for PyroWave (see "PyroWave reservations" below). Not produced yet.
+#define BUFFER_TYPE_LOST         0x04
+#define BUFFER_TYPE_RECORD_START 0x05
 
 typedef struct _LENTRY {
     // Pointer to the next entry or NULL if this is the last entry
@@ -243,6 +246,27 @@ typedef struct _DECODE_UNIT {
 #define VIDEO_FORMAT_MASK_H263P  0x00040000
 #define VIDEO_FORMAT_MASK_10BIT  0x0000AA00
 #define VIDEO_FORMAT_MASK_YUV444 0x0000CC04
+
+// PyroWave reservations (Sunshine protocol extension used by Vibepollo and
+// PyroWave-capable clients). These values are reserved so they aren't reused;
+// this library does not negotiate PyroWave yet.
+//
+// Also reserved on the wire:
+//   x-nv-vqos[0].bitStreamFormat value 100
+//   RTSP DESCRIBE "a=rtpmap:99 PYROWAVE/90000" and "a=x-ss-pyrowave.bitstream:"
+//   RTSP ANNOUNCE "x-ss-video[0].pyrowave*" attributes
+//
+// PyroWave previously used VIDEO_FORMAT 0x010000-0x080000, SCM
+// 0x00800000-0x04000000 and bitStreamFormat 3, which now belong to MPEG-2/H.263+.
+#define VIDEO_FORMAT_PYROWAVE           0x01000000 // 8-bit 4:2:0
+#define VIDEO_FORMAT_PYROWAVE_444       0x02000000 // 8-bit 4:4:4
+#define VIDEO_FORMAT_PYROWAVE_HDR10     0x04000000 // 10-bit 4:2:0
+#define VIDEO_FORMAT_PYROWAVE_HDR10_444 0x08000000 // 10-bit 4:4:4
+#define VIDEO_FORMAT_MASK_PYROWAVE      0x0F000000
+
+// x-ss-video[0].pyrowaveFeatures bits (0x2 was used previously and is not reused)
+#define PYROWAVE_FEATURE_RECORD_FRAMING 0x1
+#define PYROWAVE_FEATURE_COMPRESSION    0x8
 
 // If set in the renderer capabilities field, this flag will cause audio/video data to
 // be submitted directly from the receive thread. This should only be specified if the
@@ -523,6 +547,12 @@ void LiInitializeConnectionCallbacks(PCONNECTION_LISTENER_CALLBACKS clCallbacks)
 #define SCM_AV1_HIGH10_444  0x00400000 // Sunshine extension
 #define SCM_MPEG2           0x00800000 // Sunshine protocol extension
 #define SCM_H263P           0x02000000 // Sunshine protocol extension
+// Reserved for PyroWave (bits 27-30). Bit 31 is left unused because clients
+// parse ServerCodecModeSupport into a signed int.
+#define SCM_PYROWAVE           0x08000000
+#define SCM_PYROWAVE_444       0x10000000
+#define SCM_PYROWAVE_HDR10     0x20000000
+#define SCM_PYROWAVE_HDR10_444 0x40000000
 
 // SCM masks to identify various codec capabilities
 #define SCM_MASK_H264   (SCM_H264 | SCM_H264_HIGH8_444)
@@ -530,6 +560,7 @@ void LiInitializeConnectionCallbacks(PCONNECTION_LISTENER_CALLBACKS clCallbacks)
 #define SCM_MASK_AV1    (SCM_AV1_MAIN8 | SCM_AV1_MAIN10 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
 #define SCM_MASK_MPEG2  SCM_MPEG2
 #define SCM_MASK_H263P  SCM_H263P
+#define SCM_MASK_PYROWAVE (SCM_PYROWAVE | SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444)
 #define SCM_MASK_10BIT  (SCM_HEVC_MAIN10 | SCM_HEVC_REXT10_444 | SCM_AV1_MAIN10 | SCM_AV1_HIGH10_444)
 #define SCM_MASK_YUV444 (SCM_H264_HIGH8_444 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
 
