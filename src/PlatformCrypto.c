@@ -914,6 +914,10 @@ static bool aesEcbCrypt(bool encrypt, const unsigned char* key, int keyLength,
     LC_ASSERT(outputDataLength != NULL);
     (void)keyLength;
 
+    if (inputDataLength == 0 || (inputDataLength % 16) != 0 || inputDataLength > (size_t)INT_MAX) {
+        return false;
+    }
+
     cipher = EVP_CIPHER_CTX_new();
     if (cipher == NULL) {
         return false;
@@ -966,6 +970,10 @@ PPLT_CERT PltParsePemCertificate(const char* certPem, size_t certPemLength) {
     LC_ASSERT(certPem != NULL);
     LC_ASSERT(certPemLength > 0);
     LC_ASSERT(certPemLength <= (size_t)INT_MAX);
+
+    if (certPem == NULL || certPemLength == 0 || certPemLength > (size_t)INT_MAX) {
+        return NULL;
+    }
 
     bio = createBioFromBuffer(certPem, certPemLength);
     if (bio == NULL) {
@@ -1035,6 +1043,10 @@ PPLT_PRIVATE_KEY PltParsePemPrivateKey(const char* keyPem, size_t keyPemLength) 
     LC_ASSERT(keyPem != NULL);
     LC_ASSERT(keyPemLength > 0);
     LC_ASSERT(keyPemLength <= (size_t)INT_MAX);
+
+    if (keyPem == NULL || keyPemLength == 0 || keyPemLength > (size_t)INT_MAX) {
+        return NULL;
+    }
 
     bio = createBioFromBuffer(keyPem, keyPemLength);
     if (bio == NULL) {

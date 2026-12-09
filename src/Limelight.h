@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -1033,6 +1034,87 @@ void LiRequestIdrFrame(void);
 #define LI_FF_PEN_TOUCH_EVENTS        0x01 // LiSendTouchEvent()/LiSendPenEvent() supported
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
+
+typedef struct _PAIRING_CONTEXT PAIRING_CONTEXT, *PPAIRING_CONTEXT;
+
+typedef struct _PAIRING_CONFIG {
+    const char* pin;
+    const char* clientCertPem;
+    const char* clientKeyPem;
+
+    const char* uniqueId;         // Optional; must be alphanumeric if provided
+    // Optional; falls back to the default device name if omitted or not URL-safe ASCII
+    const char* clientDeviceName;
+
+    // Optional; if provided, skips the initial /serverinfo request.
+    // Skipping /serverinfo also skips GFE MJOLNIR detection, so callers providing
+    // appVersion must pass the appropriate uniqueId for GFE vs Sunshine.
+    const char* appVersion;
+} PAIRING_CONFIG, *PPAIRING_CONFIG;
+
+PPAIRING_CONTEXT LiAllocatePairingContext(const PAIRING_CONFIG* config);
+void LiFreePairingContext(PPAIRING_CONTEXT ctx);
+
+typedef struct _HTTP_REQUEST_DATA {
+    // Relative request path including leading '/' (e.g., "/serverinfo", "/pair", "/unpair")
+    const char* path;
+
+    // URL-encoded query string without leading '?' (may be NULL if empty)
+    const char* query;
+
+    // If true, send over HTTPS to the host's HTTPS port using mTLS and the
+    // pinned certificate from unverifiedCertPem. If false, send over HTTP to
+    // the host's HTTP port.
+    bool useHttps;
+
+    // When populated on an HTTPS request (useHttps == true), the client
+    // should temporarily pin this cert for TLS verification of the request.
+    // It should NOT permanently trust this cert until pairing completes
+    // with LI_PS_OK.
+    //
+    // For all HTTPS requests, the client must also present its own
+    // client certificate and private key (mTLS).
+    const char* unverifiedCertPem;
+
+    // Request timeout in milliseconds (0 indicates no timeout, e.g.
+    // while waiting for user PIN entry on the host).
+    uint32_t timeoutMs;
+
+    // HTTP POST if postBody is populated, otherwise HTTP GET
+    const char* contentType;
+    const uint8_t* postBody;
+    size_t postBodyLength;
+} HTTP_REQUEST_DATA, *PHTTP_REQUEST_DATA;
+
+// Negative status values are terminal
+#define LI_PS_OK                   0
+#define LI_PS_SEND_REQ             1
+#define LI_PS_FAILED              -1
+#define LI_PS_INCORRECT_PIN       -2
+#define LI_PS_CRYPTO_ERROR        -3
+#define LI_PS_INVALID_RESP        -4
+#define LI_PS_MISSING_RESP        -5
+#define LI_PS_ALREADY_IN_PROGRESS -6
+#define LI_PS_SERVER_ERROR        -7
+
+// This function runs the pairing state machine.
+//
+// It should be invoked until it returns LI_PS_OK or a negative error status.
+//
+// When LI_PS_SEND_REQ is returned, nextRequest is populated with an HTTP
+// request that must be sent to the host. When nextRequest is no longer
+// needed, it must be freed with LiFreeHttpRequestData(). The body of the
+// previous response (if any) should be passed as prevBody/prevBodyLength.
+//
+// If a request fails due to a transport/network error or mid-session
+// cancellation, callers should pass NULL, 0 as prevBody, prevBodyLength
+// (which emits an /unpair cleanup request if pairing has already started on
+// the host, or returns LI_PS_MISSING_RESP directly). Transport errors on
+// /unpair cleanup requests can be ignored by calling LiNextPairingStep() with
+// NULL, 0 to obtain the terminal status.
+int LiNextPairingStep(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextRequest, const uint8_t* prevBody, size_t prevBodyLength);
+
+void LiFreeHttpRequestData(PHTTP_REQUEST_DATA data);
 
 #ifdef __cplusplus
 }
