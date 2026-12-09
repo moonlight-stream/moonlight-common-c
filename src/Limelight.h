@@ -35,6 +35,17 @@ extern "C" {
 #define ENCFLG_VIDEO 0x00000002
 #define ENCFLG_ALL   0xFFFFFFFF
 
+// This is a vprintf-style logging callback that is invoked for any internal
+// log messages. It can be invoked concurrently on multiple threads.
+typedef void(*LiLogMessage)(const char* format, ...);
+
+// This function sets a logging callback to be used for any internal library
+// log messages. If this function isn't called (or a null callback is passed),
+// messages will be printed to stdout.
+//
+// This function must not be called concurrently with other library functions.
+void LiSetLoggingCallback(LiLogMessage logCallback);
+
 // This function returns a string that you SHOULD append to the /launch and /resume
 // query parameter string. This is used to enable certain extended functionality
 // with Sunshine hosts. The returned string is owned by moonlight-common-c and
@@ -447,9 +458,6 @@ typedef void(*ConnListenerConnectionTerminated)(int errorCode);
 // supported on GFE 3.22+.
 #define ML_ERROR_FRAME_CONVERSION -104
 
-// This callback is invoked to log debug message
-typedef void(*ConnListenerLogMessage)(const char* format, ...);
-
 // This callback is invoked to rumble a gamepad. The rumble effect values
 // set in this callback are expected to persist until a future call sets a
 // different haptic effect or turns off the motors by passing 0 for both
@@ -497,7 +505,6 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerStageFailed stageFailed;
     ConnListenerConnectionStarted connectionStarted;
     ConnListenerConnectionTerminated connectionTerminated;
-    ConnListenerLogMessage logMessage;
     ConnListenerRumble rumble;
     ConnListenerConnectionStatusUpdate connectionStatusUpdate;
     ConnListenerSetHdrMode setHdrMode;

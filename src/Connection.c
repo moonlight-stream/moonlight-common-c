@@ -7,6 +7,7 @@ static PLT_THREAD terminationCallbackThread;
 static int terminationCallbackErrorCode;
 
 // Common globals
+LiLogMessage LogMessageCb;
 char* RemoteAddrString;
 struct sockaddr_storage RemoteAddr;
 struct sockaddr_storage LocalAddr;
@@ -256,8 +257,6 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
 
     // Hook the termination callback so we can avoid issuing a termination callback
     // after LiStopConnection() is called.
-    //
-    // Initialize ListenerCallbacks before anything that could call Limelog().
     originalTerminationCallback = clCallbacks->connectionTerminated;
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;

@@ -89,10 +89,6 @@
 #include <stdio.h>
 #include "Limelight.h"
 
-#define Limelog(s, ...) \
-    if (ListenerCallbacks.logMessage) \
-        ListenerCallbacks.logMessage(s, ##__VA_ARGS__)
-
 #if defined(LC_WINDOWS) && !defined(__clang__)
 #include <crtdbg.h>
 #ifdef LC_DEBUG
