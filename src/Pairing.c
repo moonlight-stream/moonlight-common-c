@@ -14,7 +14,7 @@
 #define PAIRING_AES_KEY_LEN 16
 #define PAIRING_CHALLENGE_LEN 16
 #define PAIRING_SECRET_LEN 16
-#define PAIRING_MAX_HASH_LEN 32
+#define PAIRING_HASH_LEN 32
 
 #define PAIRING_MAX_XML_BODY_LEN (16 * 1024 * 1024)
 #define PAIRING_MAX_XML_DEPTH 32
@@ -42,9 +42,6 @@ struct _PAIRING_CONTEXT {
     int terminalStatus;
     bool unpairNeeded;
 
-    int hashAlgo;
-    size_t hashLength;
-
     PPLT_CERT clientCert;
     PPLT_PRIVATE_KEY clientKey;
 
@@ -53,7 +50,7 @@ struct _PAIRING_CONTEXT {
 
     uint8_t aesKey[PAIRING_AES_KEY_LEN];
     uint8_t randomChallenge[PAIRING_CHALLENGE_LEN];
-    uint8_t serverResponse[PAIRING_MAX_HASH_LEN];
+    uint8_t serverResponse[PAIRING_HASH_LEN];
     uint8_t clientSecret[PAIRING_SECRET_LEN];
 };
 
@@ -604,11 +601,10 @@ static int emitPairRequest(PPAIRING_CONTEXT ctx,
     return LI_PS_SEND_REQ;
 }
 
-static int computeChallengeHash(PPAIRING_CONTEXT ctx,
-                                PPLT_CERT cert,
+static int computeChallengeHash(PPLT_CERT cert,
                                 const uint8_t challenge[PAIRING_CHALLENGE_LEN],
                                 const uint8_t secret[PAIRING_SECRET_LEN],
-                                uint8_t outHash[PAIRING_MAX_HASH_LEN]) {
+                                uint8_t outHash[PAIRING_HASH_LEN]) {
     uint8_t* certSig = NULL;
     size_t certSigLen = 0;
     uint8_t* hashInput = NULL;
@@ -630,12 +626,12 @@ static int computeChallengeHash(PPAIRING_CONTEXT ctx,
     memcpy(hashInput + PAIRING_CHALLENGE_LEN, certSig, certSigLen);
     memcpy(hashInput + PAIRING_CHALLENGE_LEN + certSigLen, secret, PAIRING_SECRET_LEN);
 
-    if (!PltHashData(ctx->hashAlgo,
+    if (!PltHashData(HASH_ALGORITHM_SHA256,
                      hashInput,
                      PAIRING_CHALLENGE_LEN + certSigLen + PAIRING_SECRET_LEN,
                      outHash,
                      &hashOutLen) ||
-        hashOutLen != ctx->hashLength) {
+        hashOutLen != PAIRING_HASH_LEN) {
         goto cleanup;
     }
 
@@ -667,27 +663,16 @@ static int failWithUnpair(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextRequest,
     return LI_PS_SEND_REQ;
 }
 
-static bool configureHashAlgorithmForAppVersion(PPAIRING_CONTEXT ctx, const char* appVersion) {
+static bool validateAppVersionForPairing(const char* appVersion) {
     int quad[4] = { 0 };
 
     extractVersionQuadFromString(appVersion, quad);
-    if (quad[0] <= 0) {
+    if (quad[0] < 7) {
+        Limelog("Unsupported server generation: %d\n", quad[0]);
         return false;
     }
 
     Limelog("Pairing with server generation: %d\n", quad[0]);
-
-    if (quad[0] >= 7) {
-        // Gen 7+ uses SHA-256 hashing
-        ctx->hashAlgo = HASH_ALGORITHM_SHA256;
-        ctx->hashLength = 32;
-    }
-    else {
-        // Prior to Gen 7 uses SHA-1 hashing
-        ctx->hashAlgo = HASH_ALGORITHM_SHA1;
-        ctx->hashLength = 20;
-    }
-
     return true;
 }
 
@@ -757,7 +742,7 @@ PPAIRING_CONTEXT LiAllocatePairingContext(const PAIRING_CONFIG* config) {
     }
 
     if (config->appVersion != NULL && config->appVersion[0] != '\0') {
-        if (!configureHashAlgorithmForAppVersion(ctx, config->appVersion)) {
+        if (!validateAppVersionForPairing(config->appVersion)) {
             LiFreePairingContext(ctx);
             return NULL;
         }
@@ -821,7 +806,7 @@ static int emitGetServerCertRequest(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* ne
     uint8_t salt[PAIRING_SALT_LEN];
     size_t pinLen;
     uint8_t* saltedPin = NULL;
-    uint8_t keyHash[PAIRING_MAX_HASH_LEN];
+    uint8_t keyHash[PAIRING_HASH_LEN];
     size_t keyHashLen = 0;
     char saltHex[(PAIRING_SALT_LEN * 2) + 1];
     char* certHex = NULL;
@@ -840,7 +825,7 @@ static int emitGetServerCertRequest(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* ne
     memcpy(saltedPin, salt, PAIRING_SALT_LEN);
     memcpy(saltedPin + PAIRING_SALT_LEN, ctx->pin, pinLen);
 
-    if (!PltHashData(ctx->hashAlgo, saltedPin, PAIRING_SALT_LEN + pinLen, keyHash, &keyHashLen) ||
+    if (!PltHashData(HASH_ALGORITHM_SHA256, saltedPin, PAIRING_SALT_LEN + pinLen, keyHash, &keyHashLen) ||
         keyHashLen < PAIRING_AES_KEY_LEN) {
         ret = LI_PS_CRYPTO_ERROR;
         goto cleanup;
@@ -900,7 +885,7 @@ static int handleGetServerCertStage(PPAIRING_CONTEXT ctx,
     }
 
     if (!targets[0].found || targets[0].valueLen == 0 ||
-        !configureHashAlgorithmForAppVersion(ctx, targets[0].value)) {
+        !validateAppVersionForPairing(targets[0].value)) {
         ret = LI_PS_INVALID_RESP;
         goto cleanup;
     }
@@ -1031,7 +1016,7 @@ static int handleServerChallengeRespStage(PPAIRING_CONTEXT ctx,
 
     if (!targets[1].found ||
         !hexDecode(targets[1].value, targets[1].valueLen, &encResp, &encRespLen) ||
-        encRespLen < ctx->hashLength + PAIRING_CHALLENGE_LEN ||
+        encRespLen < PAIRING_HASH_LEN + PAIRING_CHALLENGE_LEN ||
         (encRespLen % 16) != 0) {
         Limelog("Invalid challengeresponse at stage #2\n");
         ret = LI_PS_INVALID_RESP;
@@ -1047,16 +1032,16 @@ static int handleServerChallengeRespStage(PPAIRING_CONTEXT ctx,
     if (!PltDecryptAesEcb(ctx->aesKey, PAIRING_AES_KEY_LEN,
                           encResp, encRespLen,
                           plainResp, &plainRespLen) ||
-        plainRespLen < ctx->hashLength + PAIRING_CHALLENGE_LEN) {
+        plainRespLen < PAIRING_HASH_LEN + PAIRING_CHALLENGE_LEN) {
         ret = LI_PS_CRYPTO_ERROR;
         goto cleanup;
     }
 
-    memcpy(ctx->serverResponse, plainResp, ctx->hashLength);
+    memcpy(ctx->serverResponse, plainResp, PAIRING_HASH_LEN);
     PltGenerateRandomData(ctx->clientSecret, PAIRING_SECRET_LEN);
 
     memset(paddedHash, 0, sizeof(paddedHash));
-    ret = computeChallengeHash(ctx, ctx->clientCert, plainResp + ctx->hashLength, ctx->clientSecret, paddedHash);
+    ret = computeChallengeHash(ctx->clientCert, plainResp + PAIRING_HASH_LEN, ctx->clientSecret, paddedHash);
     if (ret != LI_PS_OK) {
         goto cleanup;
     }
@@ -1100,7 +1085,7 @@ static int handleClientPairingSecretStage(PPAIRING_CONTEXT ctx,
     const uint8_t* serverSecret;
     const uint8_t* serverSignature;
     size_t serverSignatureLen;
-    uint8_t expectedHash[PAIRING_MAX_HASH_LEN];
+    uint8_t expectedHash[PAIRING_HASH_LEN];
     uint8_t* clientSignature = NULL;
     size_t clientSignatureLen = 0;
     uint8_t* clientPairingSecret = NULL;
@@ -1135,12 +1120,12 @@ static int handleClientPairingSecretStage(PPAIRING_CONTEXT ctx,
         goto cleanup;
     }
 
-    ret = computeChallengeHash(ctx, ctx->serverCert, ctx->randomChallenge, serverSecret, expectedHash);
+    ret = computeChallengeHash(ctx->serverCert, ctx->randomChallenge, serverSecret, expectedHash);
     if (ret != LI_PS_OK) {
         goto cleanup;
     }
 
-    if (memcmp(expectedHash, ctx->serverResponse, ctx->hashLength) != 0) {
+    if (memcmp(expectedHash, ctx->serverResponse, PAIRING_HASH_LEN) != 0) {
         Limelog("Incorrect PIN\n");
         ret = LI_PS_INCORRECT_PIN;
         goto cleanup;

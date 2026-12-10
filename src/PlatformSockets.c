@@ -63,12 +63,6 @@ void addrToUrlSafeString(struct sockaddr_storage* addr, char* string, size_t str
     }
 }
 
-void shutdownTcpSocket(SOCKET s) {
-    // Calling shutdown() prior to close wakes up callers
-    // blocked in connect(), recv(), and friends.
-    shutdown(s, SHUT_RDWR);
-}
-
 int setNonFatalRecvTimeoutMs(SOCKET s, int timeoutMs) {
 #if defined(LC_WINDOWS) && !defined(NXDK)
     // Windows says that SO_RCVTIMEO puts the socket into an indeterminate state

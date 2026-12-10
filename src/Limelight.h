@@ -445,18 +445,17 @@ typedef void(*ConnListenerConnectionTerminated)(int errorCode);
 
 // This error is passed to ConnListenerConnectionTerminated() if the stream ends
 // very soon after starting due to a graceful termination from the host. Usually
-// this seems to happen if DRM protected content is on-screen (pre-GFE 3.22), or
-// another issue that prevents the encoder from being able to capture video successfully.
+// this happens if an issue prevents the encoder from being able to capture video
+// successfully.
 #define ML_ERROR_UNEXPECTED_EARLY_TERMINATION -102
 
 // This error is passed to ConnListenerConnectionTerminated() if the stream ends
-// due to a protected content error from the host. This value is supported on GFE 3.22+.
+// due to a protected content error from the host.
 #define ML_ERROR_PROTECTED_CONTENT -103
 
 // This error is passed to ConnListenerConnectionTerminated() if the stream ends
 // due a frame conversion error. This is most commonly due to an incompatible
-// desktop resolution and streaming resolution with HDR enabled. This value is
-// supported on GFE 3.22+.
+// desktop resolution and streaming resolution with HDR enabled.
 #define ML_ERROR_FRAME_CONVERSION -104
 
 // This callback is invoked to rumble a gamepad. The rumble effect values
@@ -584,8 +583,7 @@ void LiInterruptConnection(void);
 const char* LiGetStageName(int stage);
 
 // This function returns an estimate of the current RTT to the host PC obtained via ENet
-// protocol statistics. This function will fail if the current GFE version does not use
-// ENet for the control stream (very old versions), or if the ENet peer is not connected.
+// protocol statistics. This function will fail if the ENet peer is not connected.
 // This function may only be called between LiStartConnection() and LiStopConnection().
 bool LiGetEstimatedRttInfo(uint32_t* estimatedRtt, uint32_t* estimatedRttVariance);
 
@@ -593,8 +591,6 @@ bool LiGetEstimatedRttInfo(uint32_t* estimatedRtt, uint32_t* estimatedRttVarianc
 int LiSendMouseMoveEvent(short deltaX, short deltaY);
 
 // This function queues a mouse position update event to be sent to the remote server.
-// This functionality is only reliably supported on GFE 3.20 or later. Earlier versions
-// may not position the mouse correctly.
 //
 // Absolute mouse motion doesn't work in many games, so this mode should not be the default
 // for mice when streaming. It may be desirable as the default touchscreen behavior when
@@ -768,8 +764,7 @@ int LiSendControllerEvent(int buttonFlags, unsigned char leftTrigger, unsigned c
 
 // This function queues a controller event to be sent to the remote server. The controllerNumber
 // parameter is a zero-based index of which controller this event corresponds to. The largest legal
-// controller number is 3 for GFE hosts and 15 for Sunshine hosts. On generation 3 servers (GFE 2.1.x),
-// these will be sent as controller 0 regardless of the controllerNumber parameter.
+// controller number is 3 for GFE hosts and 15 for Sunshine hosts.
 //
 // The activeGamepadMask parameter is a bitfield with bits set for each controller present.
 // On GFE, activeGamepadMask is limited to a maximum of 4 bits (0xF).

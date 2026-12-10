@@ -52,7 +52,6 @@ typedef struct _RTP_VIDEO_QUEUE {
 
     uint32_t currentFrameNumber;
 
-    bool multiFecCapable;
     uint8_t multiFecCurrentBlockNumber;
     uint8_t multiFecLastBlockNumber;
 

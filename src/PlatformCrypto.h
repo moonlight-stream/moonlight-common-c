@@ -71,7 +71,6 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
 void PltGenerateRandomData(unsigned char* data, int length);
 void PltSecureZero(void* ptr, size_t len);
 
-#define HASH_ALGORITHM_SHA1   1
 #define HASH_ALGORITHM_SHA256 2
 
 typedef struct _PLT_CERT PLT_CERT, *PPLT_CERT;

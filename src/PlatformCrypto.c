@@ -878,9 +878,6 @@ bool PltHashData(int algorithm, const unsigned char* inputData, size_t inputData
     LC_ASSERT(outputHashLength != NULL);
 
     switch (algorithm) {
-    case HASH_ALGORITHM_SHA1:
-        md = EVP_sha1();
-        break;
     case HASH_ALGORITHM_SHA256:
         md = EVP_sha256();
         break;
