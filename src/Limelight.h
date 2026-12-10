@@ -1035,6 +1035,10 @@ void LiRequestIdrFrame(void);
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
 
+// This function returns a pairing PIN string. It must be freed by calling LiFreePairingPin().
+char* LiGeneratePairingPin(void);
+void LiFreePairingPin(char* pin);
+
 typedef struct _PAIRING_CONTEXT PAIRING_CONTEXT, *PPAIRING_CONTEXT;
 
 typedef struct _PAIRING_CONFIG {

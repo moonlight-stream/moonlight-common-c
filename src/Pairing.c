@@ -7,6 +7,7 @@
 
 #define DEFAULT_UNIQUE_ID "0123456789ABCDEF"
 #define DEFAULT_DEVICE_NAME "roth"
+#define DEFAULT_PAIRING_PIN_LEN 4
 #define PAIRING_REQUEST_TIMEOUT_MS 5000
 
 #define PAIRING_SALT_LEN 16
@@ -1313,4 +1314,29 @@ int LiNextPairingStep(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextRequest, con
     }
 
     return ctx->unpairNeeded ? failWithUnpair(ctx, nextRequest, status) : failTerminal(ctx, status);
+}
+
+char* LiGeneratePairingPin(void)
+{
+    uint16_t randPin;
+    char* pinStr;
+
+    // Use rejection sampling to get a range that is evenly
+    // divisible by 10,000 to avoid modulo bias.
+    do {
+        PltGenerateRandomData((unsigned char*)&randPin, sizeof(randPin));
+    } while (randPin >= 60000);
+
+    pinStr = malloc(DEFAULT_PAIRING_PIN_LEN + 1);
+    if (pinStr == NULL) {
+        return NULL;
+    }
+
+    snprintf(pinStr, DEFAULT_PAIRING_PIN_LEN + 1, "%04u", randPin % 10000);
+    return pinStr;
+}
+
+void LiFreePairingPin(char* pin)
+{
+    freeZeroString(pin);
 }
