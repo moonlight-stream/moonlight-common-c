@@ -165,6 +165,7 @@ bool PltEncryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
             size_t finishLength = 0;
 
             if (psa_cipher_finish(&ctx->cipherOp, outputData + outLen, ROUND_TO_PKCS7_PADDED_LEN(inputDataLength) - outLen, &finishLength) != PSA_SUCCESS) {
+                psa_cipher_abort(&ctx->cipherOp);
                 ctx->cipherOpActive = false;
                 return false;
             }
@@ -496,6 +497,7 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
             size_t finishLength = 0;
 
             if (psa_cipher_finish(&ctx->cipherOp, outputData + outLen, outBufferSize - outLen, &finishLength) != PSA_SUCCESS) {
+                psa_cipher_abort(&ctx->cipherOp);
                 ctx->cipherOpActive = false;
                 return false;
             }
