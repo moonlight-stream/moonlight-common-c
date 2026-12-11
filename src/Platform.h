@@ -30,22 +30,15 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <fcntl.h>
-#elif defined(__APPLE__)
-#include <mach/mach_time.h>
-#include <unistd.h>
-#include <pthread.h>
-#include <sys/time.h>
-#include <sys/ioctl.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <fcntl.h>
 #elif defined(__vita__)
 #include <unistd.h>
+#include <time.h>
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <psp2/kernel/threadmgr.h>
 #elif defined(__WIIU__)
 #include <unistd.h>
+#include <time.h>
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <malloc.h>
@@ -59,6 +52,7 @@
 #else
 #include <unistd.h>
 #include <pthread.h>
+#include <time.h>
 #include <sys/time.h>
 #include <sys/ioctl.h>
 #include <arpa/inet.h>
@@ -94,10 +88,6 @@
 
 #include <stdio.h>
 #include "Limelight.h"
-
-#define Limelog(s, ...) \
-    if (ListenerCallbacks.logMessage) \
-        ListenerCallbacks.logMessage(s, ##__VA_ARGS__)
 
 #if defined(LC_WINDOWS) && !defined(__clang__)
 #include <crtdbg.h>

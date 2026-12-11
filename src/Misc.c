@@ -155,3 +155,7 @@ uint64_t LiGetMicroseconds(void) {
 uint32_t LiGetHostFeatureFlags(void) {
     return SunshineFeatureFlags;
 }
+
+void LiSetLoggingCallback(LiLogMessage logCallback) {
+    LogMessageCb = logCallback;
+}

@@ -5,6 +5,14 @@
 #include <psp2/kernel/processmgr.h>
 #endif
 
+#ifndef HAVE_CLOCK_GETTIME
+#ifdef CLOCK_MONOTONIC
+#define HAVE_CLOCK_GETTIME 1
+#else
+#define HAVE_CLOCK_GETTIME 0
+#endif
+#endif
+
 // The maximum amount of time before observing an interrupt
 // in PltSleepMsInterruptible().
 #define INTERRUPT_PERIOD_MS 50
@@ -104,21 +112,25 @@ void* ThreadProc(void* context) {
 #endif
 }
 
-void PltSleepMs(int ms) {
+void PltSleepMs(uint32_t ms) {
 #if defined(LC_WINDOWS)
     SleepEx(ms, FALSE);
 #elif defined(__3DS__)
-    s64 nsecs = ms * 1000000;
+    s64 nsecs = (s64)ms * 1000000LL;
     svcSleepThread(nsecs);
 #else
-    useconds_t usecs = ms * 1000;
-    usleep(usecs);
+    struct timespec req;
+
+    req.tv_sec = (time_t)(ms / 1000);
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+
+    while (nanosleep(&req, &req) == -1 && errno == EINTR);
 #endif
 }
 
-void PltSleepMsInterruptible(PLT_THREAD* thread, int ms) {
+void PltSleepMsInterruptible(PLT_THREAD* thread, uint32_t ms) {
     while (ms > 0 && !PltIsThreadInterrupted(thread)) {
-        int msToSleep = ms < INTERRUPT_PERIOD_MS ? ms : INTERRUPT_PERIOD_MS;
+        uint32_t msToSleep = ms < INTERRUPT_PERIOD_MS ? ms : INTERRUPT_PERIOD_MS;
         PltSleepMs(msToSleep);
         ms -= msToSleep;
     }
@@ -166,6 +178,18 @@ void PltLockMutex(PLT_MUTEX* mutex) {
 #endif
 }
 
+bool PltTryLockMutex(PLT_MUTEX* mutex) {
+#if defined(LC_WINDOWS)
+    return TryAcquireSRWLockExclusive(mutex);
+#elif defined(__WIIU__)
+    return OSFastMutex_TryLock(mutex);
+#elif defined(__3DS__)
+    return LightLock_TryLock(mutex) == 0;
+#else
+    return pthread_mutex_trylock(mutex) == 0;
+#endif
+}
+
 void PltUnlockMutex(PLT_MUTEX* mutex) {
 #if defined(LC_WINDOWS)
     ReleaseSRWLockExclusive(mutex);
@@ -185,7 +209,7 @@ void PltJoinThread(PLT_THREAD* thread) {
     WaitForSingleObjectEx(thread->handle, INFINITE, FALSE);
     CloseHandle(thread->handle);
 #elif defined(__WIIU__)
-    OSJoinThread(&thread->thread, NULL);
+    OSJoinThread(thread->thread, NULL);
 #elif defined(__3DS__)
     threadJoin(thread->thread, U64_MAX);
     threadFree(thread->thread);
@@ -202,7 +226,7 @@ void PltDetachThread(PLT_THREAD* thread) {
     // "Closing a thread handle does not terminate the associated thread or remove the thread object."
     CloseHandle(thread->handle);
 #elif defined(__WIIU__)
-    OSDetachThread(&thread->thread);
+    OSDetachThread(thread->thread);
 #elif defined(__3DS__)
     threadDetach(thread->thread);
 #else
@@ -220,6 +244,7 @@ void PltInterruptThread(PLT_THREAD* thread) {
 
 #ifdef __WIIU__
 static void thread_deallocator(OSThread *thread, void *stack) {
+    free(thread);
     free(stack);
 }
 #endif
@@ -247,18 +272,25 @@ int PltCreateThread(const char* name, ThreadEntry entry, void* context, PLT_THRE
         }
     }
 #elif defined(__WIIU__)
-    memset(&thread->thread, 0, sizeof(thread->thread));
+    // Allocate OSThread on the heap so detached threads can outlive PLT_THREAD
+    thread->thread = (OSThread*)memalign(16, sizeof(OSThread));
+    if (thread->thread == NULL) {
+        free(ctx);
+        return -1;
+    }
+    memset(thread->thread, 0, sizeof(OSThread));
 
     // Allocate stack
     const int stack_size = 4 * 1024 * 1024;
     uint8_t* stack = (uint8_t*)memalign(16, stack_size);
     if (stack == NULL) {
         free(ctx);
+        free(thread->thread);
         return -1;
     }
 
     // Create thread
-    if (!OSCreateThread(&thread->thread,
+    if (!OSCreateThread(thread->thread,
                         ThreadProc,
                         0, (char*)ctx,
                         stack + stack_size, stack_size,
@@ -266,12 +298,13 @@ int PltCreateThread(const char* name, ThreadEntry entry, void* context, PLT_THRE
     {
         free(ctx);
         free(stack);
+        free(thread->thread);
         return -1;
     }
 
-    OSSetThreadName(&thread->thread, name);
-    OSSetThreadDeallocator(&thread->thread, thread_deallocator);
-    OSResumeThread(&thread->thread);
+    OSSetThreadName(thread->thread, name);
+    OSSetThreadDeallocator(thread->thread, thread_deallocator);
+    OSResumeThread(thread->thread);
 #elif defined(__3DS__)
     {
         size_t stack_size = 0x40000;
@@ -452,65 +485,66 @@ void PltWaitForConditionVariable(PLT_COND* cond, PLT_MUTEX* mutex) {
 
 // These functions return a number of microseconds or milliseconds since an opaque start time.
 
-static bool ticks_started = false;
+#define TICKS_INIT_NOT_STARTED 0
+#define TICKS_INIT_IN_PROGRESS 1
+#define TICKS_INIT_COMPLETED 2
+
+static atomic_int ticks_init_state = TICKS_INIT_NOT_STARTED;
+
+static void PltTicksInitInternal(void);
+
+void PltTicksInit(void) {
+    if (atomic_load_explicit(&ticks_init_state, memory_order_acquire) == TICKS_INIT_COMPLETED) {
+        return;
+    }
+
+    int expected = TICKS_INIT_NOT_STARTED;
+    if (atomic_compare_exchange_strong_explicit(&ticks_init_state, &expected,
+            TICKS_INIT_IN_PROGRESS, memory_order_acq_rel, memory_order_acquire)) {
+        PltTicksInitInternal();
+        atomic_store_explicit(&ticks_init_state, TICKS_INIT_COMPLETED, memory_order_release);
+    }
+    else {
+        while (atomic_load_explicit(&ticks_init_state, memory_order_acquire) != TICKS_INIT_COMPLETED) {
+            PltSleepMs(1);
+        }
+    }
+}
 
 #if defined(LC_WINDOWS)
 
 static LARGE_INTEGER start_ticks;
 static LARGE_INTEGER ticks_per_second;
 
-void PltTicksInit(void) {
-    if (ticks_started) {
-        return;
-    }
-    ticks_started = true;
+static void PltTicksInitInternal(void) {
     QueryPerformanceFrequency(&ticks_per_second);
     QueryPerformanceCounter(&start_ticks);
 }
 
 uint64_t PltGetMicroseconds(void) {
-    if (!ticks_started) {
+    if (atomic_load_explicit(&ticks_init_state, memory_order_acquire) != TICKS_INIT_COMPLETED) {
         PltTicksInit();
     }
+
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    return (uint64_t)(((now.QuadPart - start_ticks.QuadPart) * 1000000) / ticks_per_second.QuadPart);
-}
 
-#elif defined(LC_DARWIN)
+    int64_t elapsed = now.QuadPart - start_ticks.QuadPart;
+    int64_t freq = ticks_per_second.QuadPart;
 
-static uint64_t start_ns;
-
-void PltTicksInit(void) {
-    if (ticks_started) {
-        return;
-    }
-    ticks_started = true;
-    start_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-}
-
-uint64_t PltGetMicroseconds(void) {
-    if (!ticks_started) {
-        PltTicksInit();
-    }
-    const uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    return (now_ns - start_ns) / 1000;
+    return (uint64_t)((elapsed / freq) * 1000000 + ((elapsed % freq) * 1000000) / freq);
 }
 
 #elif defined(__vita__)
 
 static uint64_t start;
 
-void PltTicksInit(void) {
-    if (ticks_started) {
-        return;
-    }
-    ticks_started = true;
+static void PltTicksInitInternal(void) {
     start = sceKernelGetProcessTimeWide();
 }
 
 uint64_t PltGetMicroseconds(void) {
-    if (!ticks_started) {
+    if (atomic_load_explicit(&ticks_init_state, memory_order_acquire) != TICKS_INIT_COMPLETED) {
         PltTicksInit();
     }
     uint64_t now = sceKernelGetProcessTimeWide();
@@ -521,16 +555,12 @@ uint64_t PltGetMicroseconds(void) {
 
 static uint64_t start;
 
-void PltTicksInit(void) {
-    if (ticks_started) {
-        return;
-    }
-    ticks_started = true;
+static void PltTicksInitInternal(void) {
     start = svcGetSystemTick();
 }
 
 uint64_t PltGetMicroseconds(void) {
-    if (!ticks_started) {
+    if (atomic_load_explicit(&ticks_init_state, memory_order_acquire) != TICKS_INIT_COMPLETED) {
         PltTicksInit();
     }
     uint64_t elapsed = svcGetSystemTick() - start;
@@ -540,7 +570,7 @@ uint64_t PltGetMicroseconds(void) {
 #else
 
 /* Use CLOCK_MONOTONIC_RAW, if available, which is not subject to adjustment by NTP */
-#ifdef HAVE_CLOCK_GETTIME
+#if HAVE_CLOCK_GETTIME
 static struct timespec start_ts;
 # ifdef CLOCK_MONOTONIC_RAW
 #  define PLT_MONOTONIC_CLOCK CLOCK_MONOTONIC_RAW
@@ -552,12 +582,8 @@ static struct timespec start_ts;
 static bool has_monotonic_time = false;
 static struct timeval start_tv;
 
-void PltTicksInit(void) {
-    if (ticks_started) {
-        return;
-    }
-    ticks_started = true;
-#ifdef HAVE_CLOCK_GETTIME
+static void PltTicksInitInternal(void) {
+#if HAVE_CLOCK_GETTIME
     if (clock_gettime(PLT_MONOTONIC_CLOCK, &start_ts) == 0) {
         has_monotonic_time = true;
     } else
@@ -568,12 +594,12 @@ void PltTicksInit(void) {
 }
 
 uint64_t PltGetMicroseconds(void) {
-    if (!ticks_started) {
+    if (atomic_load_explicit(&ticks_init_state, memory_order_acquire) != TICKS_INIT_COMPLETED) {
         PltTicksInit();
     }
 
     if (has_monotonic_time) {
-#ifdef HAVE_CLOCK_GETTIME
+#if HAVE_CLOCK_GETTIME
         struct timespec now;
         clock_gettime(PLT_MONOTONIC_CLOCK, &now);
         return (uint64_t)(((int64_t)(now.tv_sec - start_ts.tv_sec) * 1000000) + ((now.tv_nsec - start_ts.tv_nsec) / 1000));

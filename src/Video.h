@@ -23,6 +23,8 @@ typedef struct _ENC_VIDEO_HEADER {
 #define FLAG_SOF 0x4
 
 #define NV_VIDEO_PACKET_EXTRA_FLAG_LTR_FRAME 0x1
+// Reserved for PyroWave record framing. Not interpreted yet.
+#define NV_VIDEO_PACKET_EXTRA_FLAG_PYROWAVE_RECORD_START 0x80
 
 typedef struct _NV_VIDEO_PACKET {
     uint32_t streamPacketIndex;
@@ -38,6 +40,11 @@ typedef struct _NV_VIDEO_PACKET {
 
 #define FIXED_RTP_HEADER_SIZE 12
 #define MAX_RTP_HEADER_SIZE 16
+
+// Minimum video packet size after rounding to a 16-byte boundary.
+// Must leave room for ENC_VIDEO_HEADER (if video encryption is enabled),
+// NV_VIDEO_PACKET, and at least one 16-byte chunk of payload data.
+#define MIN_VIDEO_PACKET_SIZE ((int)(sizeof(ENC_VIDEO_HEADER) + sizeof(NV_VIDEO_PACKET) + 16))
 
 typedef struct _RTP_PACKET {
     uint8_t header;
