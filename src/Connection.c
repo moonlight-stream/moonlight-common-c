@@ -181,6 +181,7 @@ static void ClInternalConnectionTerminated(int errorCode)
         // Nothing we can safely do here, so we'll just assert on debug builds
         Limelog("Failed to create termination thread: %d\n", err);
         LC_ASSERT(err == 0);
+        return;
     }
 
     // Detach the thread since we never wait on it
