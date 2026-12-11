@@ -144,18 +144,22 @@ static void freePacketHolder(PPACKET_HOLDER holder) {
     LC_ASSERT(holder->packet.header.size != 0);
 
     // Place the packet holder back into the free list if it's a standard size entry
-    if (PACKET_SIZE(holder) > (int)sizeof(*holder) || LbqOfferQueueItem(&packetHolderFreeList, holder, &holder->entry) != LBQ_SUCCESS) {
+    if (PACKET_SIZE(holder) > sizeof(*holder) || LbqOfferQueueItem(&packetHolderFreeList, holder, &holder->entry) != LBQ_SUCCESS) {
         free(holder);
     }
 }
 
-static PPACKET_HOLDER allocatePacketHolder(int extraLength) {
+static PPACKET_HOLDER allocatePacketHolder(size_t extraLength) {
     PPACKET_HOLDER holder;
     int err;
 
     // If we're using an extended packet holder, we can't satisfy
     // this allocation from the packet holder free list.
     if (extraLength > 0) {
+        if (extraLength > SIZE_MAX - sizeof(*holder)) {
+            return NULL;
+        }
+
         // We over-allocate here a bit since we're always adding sizeof(*holder),
         // but this is on purpose. It allows us assume we have a full holder even
         // if packetLength < sizeof(*holder) and put this allocation into the free
@@ -267,7 +271,9 @@ static void inputSendThreadProc(void* context) {
             // packet because something (like a button change) forced it to end the batch.
             // We only need to stop batching into the current packet we're sending here, so
             // it's fine if the input code continues to update a later packet concurrently.
-            if (holder == currentQueuedControllerPacket[controllerNumber]) {
+            LC_ASSERT(controllerNumber >= 0 && controllerNumber < MAX_GAMEPADS);
+            if (controllerNumber >= 0 && controllerNumber < MAX_GAMEPADS &&
+                holder == currentQueuedControllerPacket[controllerNumber]) {
                 currentQueuedControllerPacket[controllerNumber] = NULL;
             }
 
@@ -811,10 +817,22 @@ int LiSendMouseButtonEvent(char action, int button) {
 // Send a key press event to the streaming machine
 int LiSendKeyboardEvent2(short keyCode, char keyAction, char modifiers, char flags) {
     PPACKET_HOLDER holder;
+    uint32_t magic;
     int err;
 
     if (!atomic_load_explicit(&initialized, memory_order_acquire)) {
         return -2;
+    }
+
+    if (keyAction == KEY_ACTION_DOWN) {
+        magic = KEY_DOWN_EVENT_MAGIC;
+    }
+    else if (keyAction == KEY_ACTION_UP) {
+        magic = KEY_UP_EVENT_MAGIC;
+    }
+    else {
+        LC_ASSERT(false);
+        return -3;
     }
 
     holder = allocatePacketHolder(0);
@@ -873,7 +891,7 @@ int LiSendKeyboardEvent2(short keyCode, char keyAction, char modifiers, char fla
     }
 
     holder->packet.keyboard.header.size = BE32(sizeof(NV_KEYBOARD_PACKET) - sizeof(uint32_t));
-    holder->packet.keyboard.header.magic = LE32((uint32_t)keyAction);
+    holder->packet.keyboard.header.magic = LE32(magic);
     holder->packet.keyboard.flags = IS_SUNSHINE() ? flags : 0;
     holder->packet.keyboard.keyCode = LE16(keyCode);
     holder->packet.keyboard.modifiers = modifiers;
@@ -901,6 +919,19 @@ int LiSendUtf8TextEvent(const char *text, unsigned int length) {
         return -2;
     }
 
+    if (length == 0) {
+        return 0;
+    }
+
+    if (text == NULL) {
+        LC_ASSERT(text != NULL);
+        return -3;
+    }
+
+    if (length > UINT32_MAX - sizeof(NV_INPUT_HEADER)) {
+        return -3;
+    }
+
     holder = allocatePacketHolder(length);
     if (holder == NULL) {
         return -1;
@@ -910,7 +941,7 @@ int LiSendUtf8TextEvent(const char *text, unsigned int length) {
     holder->enetPacketFlags = ENET_PACKET_FLAG_RELIABLE;
 
     // Magic + string length
-    holder->packet.unicode.header.size = BE32(sizeof(uint32_t) + length);
+    holder->packet.unicode.header.size = BE32((uint32_t)(sizeof(uint32_t) + length));
     holder->packet.unicode.header.magic = LE32(UTF8_TEXT_EVENT_MAGIC);
     memcpy(holder->packet.unicode.text, text, length);
 
