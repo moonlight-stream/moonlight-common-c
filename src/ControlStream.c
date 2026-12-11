@@ -514,10 +514,10 @@ static bool decryptJumboControlMessageToV1(uint8_t channelId, PNVCTL_ENCRYPTED_P
     LC_ASSERT(encPacket->encryptedHeaderType == 0x0002);
 
     // Make sure the host isn't lying to us about the packet length
-    size_t expectedEncLength = (size_t)encPacket->length + sizeof(encPacket->encryptedHeaderType) + sizeof(encPacket->length);
-    LC_ASSERT((size_t)encPacketLength == expectedEncLength);
-    if ((size_t)encPacketLength < expectedEncLength) {
-        Limelog("Length exceeds packet boundary (needed %zu, got %d)\n", expectedEncLength, encPacketLength);
+    const uint64_t expectedEncLength = (uint64_t)encPacket->length + sizeof(encPacket->encryptedHeaderType) + sizeof(encPacket->length);
+    LC_ASSERT_VT(encPacketLength >= 0 && (uint64_t)encPacketLength == expectedEncLength);
+    if (encPacketLength < 0 || (uint64_t)encPacketLength < expectedEncLength) {
+        Limelog("Length exceeds packet boundary (needed %llu, got %d)\n", (unsigned long long)expectedEncLength, encPacketLength);
         return false;
     }
 
