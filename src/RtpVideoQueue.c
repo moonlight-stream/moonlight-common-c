@@ -573,6 +573,17 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         return RTPF_RET_REJECTED;
     }
 
+    uint32_t bufferDataPackets = (nvPacket->fecInfo & 0xFFC00000) >> 22;
+    uint32_t fecPercentage = (nvPacket->fecInfo & 0xFF0) >> 4;
+    uint32_t bufferParityPackets = (bufferDataPackets * fecPercentage + 99) / 100;
+    if (bufferParityPackets > 0 && bufferDataPackets + bufferParityPackets > RS8_DATA_SHARDS_MAX) {
+        atomic_fetch_add_explicit(&queue->stats.packetCountFecInvalid, 1, memory_order_relaxed);
+        Limelog("Rejecting video packet with invalid FEC shard count: %u + %u > %u\n",
+                bufferDataPackets, bufferParityPackets, RS8_DATA_SHARDS_MAX);
+        LC_ASSERT_VT(false);
+        return RTPF_RET_REJECTED;
+    }
+
     // Reinitialize the queue if it's empty after a frame delivery or
     // if we can't finish a frame before receiving the next one.
     if (queue->pendingFecBlockList.count == 0 || queue->currentFrameNumber != nvPacket->frameIndex ||
@@ -690,9 +701,9 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         queue->missingPackets = 0;
         queue->useFastQueuePath = true;
         queue->reportedLostFrame = false;
-        queue->bufferDataPackets = (nvPacket->fecInfo & 0xFFC00000) >> 22;
-        queue->fecPercentage = (nvPacket->fecInfo & 0xFF0) >> 4;
-        queue->bufferParityPackets = (queue->bufferDataPackets * queue->fecPercentage + 99) / 100;
+        queue->bufferDataPackets = bufferDataPackets;
+        queue->fecPercentage = fecPercentage;
+        queue->bufferParityPackets = bufferParityPackets;
         queue->bufferFirstParitySequenceNumber = U16(queue->bufferLowestSequenceNumber + queue->bufferDataPackets);
         queue->bufferHighestSequenceNumber = U16(queue->bufferFirstParitySequenceNumber + queue->bufferParityPackets - 1);
         queue->multiFecCurrentBlockNumber = fecCurrentBlockNumber;
