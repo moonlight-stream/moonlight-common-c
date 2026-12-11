@@ -109,7 +109,13 @@ void initializeVideoDepacketizer(int pktSize) {
     dropStatePending = false;
     consecutiveFrameDrops = 0;
     atomic_store_explicit(&idrFrameProcessed, false, memory_order_relaxed);
+#ifdef LC_FUZZING
+    // Fuzzing can feed arbitrary out-of-order frame numbers, so always require
+    // a full IDR frame on frame loss rather than issuing RFI ranges.
+    strictIdrFrameWait = true;
+#else
     strictIdrFrameWait = !isReferenceFrameInvalidationEnabled();
+#endif
 }
 
 // Free the NAL chain
@@ -467,7 +473,7 @@ static void skipToNextNal(PBUFFER_DESC buffer) {
     skipToNextNalOrEnd(buffer);
 
     // If we skipped all the data, something has gone horribly wrong
-    LC_ASSERT(buffer->length > 0);
+    LC_ASSERT_VT(buffer->length > 0);
 }
 
 static bool isIdrFrameStart(PBUFFER_DESC buffer) {
@@ -1222,7 +1228,12 @@ void notifyFrameLost(unsigned int frameNumber, bool speculative) {
     PltLockMutex(&stateLock);
 
     // We may not invalidate frames that we've already received
-    LC_ASSERT(frameNumber >= startFrameNumber);
+    LC_ASSERT_VT(!isBefore32(frameNumber, startFrameNumber));
+
+    // If the previous frame was malformed and never sent FLAG_EOF, clear
+    // decodingFrame before dropping frame state at this frame boundary.
+    LC_ASSERT_VT(!decodingFrame);
+    decodingFrame = false;
 
     // Drop state and determine if we need an IDR frame or if RFI is okay
     dropFrameState();
