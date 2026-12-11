@@ -18,7 +18,7 @@ typedef struct _PLT_THREAD {
 typedef OSFastMutex PLT_MUTEX;
 typedef OSFastCondition PLT_COND;
 typedef struct _PLT_THREAD {
-    OSThread thread;
+    OSThread* thread;
     atomic_bool cancelled;
 } PLT_THREAD;
 #elif defined(__3DS__)

@@ -209,7 +209,7 @@ void PltJoinThread(PLT_THREAD* thread) {
     WaitForSingleObjectEx(thread->handle, INFINITE, FALSE);
     CloseHandle(thread->handle);
 #elif defined(__WIIU__)
-    OSJoinThread(&thread->thread, NULL);
+    OSJoinThread(thread->thread, NULL);
 #elif defined(__3DS__)
     threadJoin(thread->thread, U64_MAX);
     threadFree(thread->thread);
@@ -226,7 +226,7 @@ void PltDetachThread(PLT_THREAD* thread) {
     // "Closing a thread handle does not terminate the associated thread or remove the thread object."
     CloseHandle(thread->handle);
 #elif defined(__WIIU__)
-    OSDetachThread(&thread->thread);
+    OSDetachThread(thread->thread);
 #elif defined(__3DS__)
     threadDetach(thread->thread);
 #else
@@ -244,6 +244,7 @@ void PltInterruptThread(PLT_THREAD* thread) {
 
 #ifdef __WIIU__
 static void thread_deallocator(OSThread *thread, void *stack) {
+    free(thread);
     free(stack);
 }
 #endif
@@ -271,18 +272,25 @@ int PltCreateThread(const char* name, ThreadEntry entry, void* context, PLT_THRE
         }
     }
 #elif defined(__WIIU__)
-    memset(&thread->thread, 0, sizeof(thread->thread));
+    // Allocate OSThread on the heap so detached threads can outlive PLT_THREAD
+    thread->thread = (OSThread*)memalign(16, sizeof(OSThread));
+    if (thread->thread == NULL) {
+        free(ctx);
+        return -1;
+    }
+    memset(thread->thread, 0, sizeof(OSThread));
 
     // Allocate stack
     const int stack_size = 4 * 1024 * 1024;
     uint8_t* stack = (uint8_t*)memalign(16, stack_size);
     if (stack == NULL) {
         free(ctx);
+        free(thread->thread);
         return -1;
     }
 
     // Create thread
-    if (!OSCreateThread(&thread->thread,
+    if (!OSCreateThread(thread->thread,
                         ThreadProc,
                         0, (char*)ctx,
                         stack + stack_size, stack_size,
@@ -290,12 +298,13 @@ int PltCreateThread(const char* name, ThreadEntry entry, void* context, PLT_THRE
     {
         free(ctx);
         free(stack);
+        free(thread->thread);
         return -1;
     }
 
-    OSSetThreadName(&thread->thread, name);
-    OSSetThreadDeallocator(&thread->thread, thread_deallocator);
-    OSResumeThread(&thread->thread);
+    OSSetThreadName(thread->thread, name);
+    OSSetThreadDeallocator(thread->thread, thread_deallocator);
+    OSResumeThread(thread->thread);
 #elif defined(__3DS__)
     {
         size_t stack_size = 0x40000;
