@@ -3,6 +3,39 @@
 #ifdef USE_PSA_CRYPTO
 #include <psa/crypto.h>
 #include <stdlib.h>
+
+#define PSA_INIT_NOT_STARTED 0
+#define PSA_INIT_IN_PROGRESS 1
+#define PSA_INIT_COMPLETED   2
+
+static atomic_int psaInitState = PSA_INIT_NOT_STARTED;
+
+static bool ensurePsaCryptoInit(void) {
+    if (atomic_load_explicit(&psaInitState, memory_order_acquire) == PSA_INIT_COMPLETED) {
+        return true;
+    }
+
+    for (;;) {
+        int expected = PSA_INIT_NOT_STARTED;
+        if (atomic_compare_exchange_strong_explicit(&psaInitState, &expected,
+                PSA_INIT_IN_PROGRESS, memory_order_acq_rel, memory_order_acquire)) {
+            if (psa_crypto_init() == PSA_SUCCESS) {
+                atomic_store_explicit(&psaInitState, PSA_INIT_COMPLETED, memory_order_release);
+                return true;
+            }
+            else {
+                atomic_store_explicit(&psaInitState, PSA_INIT_NOT_STARTED, memory_order_release);
+                return false;
+            }
+        }
+        else if (expected == PSA_INIT_COMPLETED) {
+            return true;
+        }
+        else {
+            PltSleepMs(1);
+        }
+    }
+}
 #else
 #include <limits.h>
 #include <openssl/asn1.h>
@@ -53,7 +86,7 @@ bool PltEncryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
         LC_ASSERT(tagLength > 0);
 
         if (!ctx->initialized) {
-            if (psa_crypto_init() != PSA_SUCCESS) {
+            if (!ensurePsaCryptoInit()) {
                 return false;
             }
 
@@ -111,7 +144,7 @@ bool PltEncryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
         LC_ASSERT(tagLength == 0);
 
         if (!ctx->initialized) {
-            if (psa_crypto_init() != PSA_SUCCESS) {
+            if (!ensurePsaCryptoInit()) {
                 return false;
             }
 
@@ -393,7 +426,7 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
         LC_ASSERT(tagLength > 0);
 
         if (!ctx->initialized) {
-            if (psa_crypto_init() != PSA_SUCCESS) {
+            if (!ensurePsaCryptoInit()) {
                 return false;
             }
 
@@ -448,7 +481,7 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
         LC_ASSERT(tagLength == 0);
 
         if (!ctx->initialized) {
-            if (psa_crypto_init() != PSA_SUCCESS) {
+            if (!ensurePsaCryptoInit()) {
                 return false;
             }
 
@@ -656,7 +689,7 @@ bool PltGenerateRandomData(unsigned char* data, int length) {
     }
 
 #ifdef USE_PSA_CRYPTO
-    if (psa_crypto_init() != PSA_SUCCESS) {
+    if (!ensurePsaCryptoInit()) {
         Limelog("Initializing PSA crypto failed!\n");
         LC_ASSERT(false);
         return false;
