@@ -163,7 +163,10 @@ int LiFindExternalAddressIP4(const char* stunServer, unsigned short stunPort, un
     reqMsg.messageType = htons(STUN_MESSAGE_BINDING_REQUEST);
     reqMsg.messageLength = 0;
     reqMsg.magicCookie = htonl(STUN_MESSAGE_COOKIE);
-    PltGenerateRandomData(reqMsg.transactionId, sizeof(reqMsg.transactionId));
+    if (!PltGenerateRandomData(reqMsg.transactionId, sizeof(reqMsg.transactionId))) {
+        err = -1;
+        goto Exit;
+    }
 
     bytesRead = 0;
     validResponse = false;

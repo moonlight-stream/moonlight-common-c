@@ -647,21 +647,35 @@ void PltDestroyCryptoContext(PPLT_CRYPTO_CONTEXT ctx) {
     free(ctx);
 }
 
-void PltGenerateRandomData(unsigned char* data, int length) {
+bool PltGenerateRandomData(unsigned char* data, int length) {
+    if (length == 0) {
+        return true;
+    }
+    if (data == NULL || length < 0) {
+        return false;
+    }
+
 #ifdef USE_PSA_CRYPTO
     if (psa_crypto_init() != PSA_SUCCESS) {
         Limelog("Initializing PSA crypto failed!\n");
         LC_ASSERT(false);
-        return;
+        return false;
     }
 
     if (psa_generate_random(data, length) != PSA_SUCCESS) {
         Limelog("Generating random data failed!\n");
         LC_ASSERT(false);
+        return false;
     }
 #else
-    RAND_bytes(data, length);
+    if (RAND_bytes(data, length) != 1) {
+        Limelog("Generating random data failed!\n");
+        LC_ASSERT(false);
+        return false;
+    }
 #endif
+
+    return true;
 }
 
 void PltSecureZero(void* ptr, size_t len) {

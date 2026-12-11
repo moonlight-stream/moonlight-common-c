@@ -196,14 +196,17 @@ static bool hexDecode(const char* hex, size_t hexLen, uint8_t** outData, size_t*
     return true;
 }
 
-static void generateUuidHex(char out[33]) {
+static bool generateUuidHex(char out[33]) {
     uint8_t bytes[16];
 
-    PltGenerateRandomData(bytes, (int)sizeof(bytes));
+    if (!PltGenerateRandomData(bytes, (int)sizeof(bytes))) {
+        return false;
+    }
     bytes[6] = (uint8_t)((bytes[6] & 0x0F) | 0x40);
     bytes[8] = (uint8_t)((bytes[8] & 0x3F) | 0x80);
 
     hexEncodeInto(bytes, sizeof(bytes), out);
+    return true;
 }
 
 static PHTTP_REQUEST_DATA buildRequestData(PPAIRING_CONTEXT ctx,
@@ -219,7 +222,9 @@ static PHTTP_REQUEST_DATA buildRequestData(PPAIRING_CONTEXT ctx,
     PHTTP_REQUEST_DATA req = NULL;
     bool hasArgs = (arguments != NULL && arguments[0] != '\0');
 
-    generateUuidHex(uuidHex);
+    if (!generateUuidHex(uuidHex)) {
+        goto fail;
+    }
 
     pathCopy = strdup(path);
     query = allocFormatString("uniqueid=%s&uuid=%s%s%s",
@@ -812,7 +817,10 @@ static int emitGetServerCertRequest(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* ne
     char* certHex = NULL;
     int ret = LI_PS_FAILED;
 
-    PltGenerateRandomData(salt, PAIRING_SALT_LEN);
+    if (!PltGenerateRandomData(salt, PAIRING_SALT_LEN)) {
+        ret = LI_PS_CRYPTO_ERROR;
+        goto cleanup;
+    }
     pinLen = strlen(ctx->pin);
     if (pinLen > SIZE_MAX - PAIRING_SALT_LEN) {
         goto cleanup;
@@ -960,7 +968,10 @@ static int handleClientChallengeStage(PPAIRING_CONTEXT ctx,
     ctx->serverCertPem = (char*)serverCertBytes;
     serverCertBytes = NULL;
 
-    PltGenerateRandomData(ctx->randomChallenge, PAIRING_CHALLENGE_LEN);
+    if (!PltGenerateRandomData(ctx->randomChallenge, PAIRING_CHALLENGE_LEN)) {
+        ret = LI_PS_CRYPTO_ERROR;
+        goto cleanup;
+    }
     if (!PltEncryptAesEcb(ctx->aesKey, PAIRING_AES_KEY_LEN,
                           ctx->randomChallenge, PAIRING_CHALLENGE_LEN,
                           encryptedChallenge, &encLen) ||
@@ -1038,7 +1049,10 @@ static int handleServerChallengeRespStage(PPAIRING_CONTEXT ctx,
     }
 
     memcpy(ctx->serverResponse, plainResp, PAIRING_HASH_LEN);
-    PltGenerateRandomData(ctx->clientSecret, PAIRING_SECRET_LEN);
+    if (!PltGenerateRandomData(ctx->clientSecret, PAIRING_SECRET_LEN)) {
+        ret = LI_PS_CRYPTO_ERROR;
+        goto cleanup;
+    }
 
     memset(paddedHash, 0, sizeof(paddedHash));
     ret = computeChallengeHash(ctx->clientCert, plainResp + PAIRING_HASH_LEN, ctx->clientSecret, paddedHash);
@@ -1309,7 +1323,9 @@ char* LiGeneratePairingPin(void)
     // Use rejection sampling to get a range that is evenly
     // divisible by 10,000 to avoid modulo bias.
     do {
-        PltGenerateRandomData((unsigned char*)&randPin, sizeof(randPin));
+        if (!PltGenerateRandomData((unsigned char*)&randPin, sizeof(randPin))) {
+            return NULL;
+        }
     } while (randPin >= 60000);
 
     pinStr = malloc(DEFAULT_PAIRING_PIN_LEN + 1);
