@@ -298,6 +298,8 @@ static void AudioReceiveThreadProc(void* context) {
             continue;
         }
 
+        atomic_fetch_add_explicit(&rtpAudioQueue.stats.byteCountReceived, packet->header.size, memory_order_relaxed);
+
         if (packet->header.size < (int)sizeof(RTP_PACKET)) {
             // Runt packet
             continue;

@@ -57,6 +57,7 @@ typedef struct _RTP_AUDIO_QUEUE_STATS {
     atomic_uint packetCountOOS;
     atomic_uint packetCountInvalid;
     atomic_uint packetCountFecInvalid;
+    atomic_uint byteCountReceived;
 } RTP_AUDIO_QUEUE_STATS, *PRTP_AUDIO_QUEUE_STATS;
 
 typedef struct _RTP_AUDIO_QUEUE {
