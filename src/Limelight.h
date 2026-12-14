@@ -934,6 +934,7 @@ typedef struct _RTP_AUDIO_STATS {
     uint32_t packetCountOOS;           // out-of-sequence packets
     uint32_t packetCountInvalid;       // corrupted packets, etc
     uint32_t packetCountFecInvalid;    // invalid FEC packet
+    uint32_t byteCountReceived;        // total bytes received (audio and FEC, with RTP headers); wraps around
 } RTP_AUDIO_STATS, *PRTP_AUDIO_STATS;
 
 void LiGetRTPAudioStats(PRTP_AUDIO_STATS stats);
@@ -949,6 +950,7 @@ typedef struct _RTP_VIDEO_STATS {
     uint32_t packetCountOOS;           // out-of-sequence packets
     uint32_t packetCountInvalid;       // corrupted packets, etc
     uint32_t packetCountFecInvalid;    // invalid FEC packet
+    uint32_t byteCountReceived;        // total bytes received (video and FEC, with RTP headers); wraps around
 } RTP_VIDEO_STATS, *PRTP_VIDEO_STATS;
 
 void LiGetRTPVideoStats(PRTP_VIDEO_STATS stats);

@@ -157,6 +157,8 @@ static void VideoReceiveThreadProc(void* context) {
             continue;
         }
 
+        atomic_fetch_add_explicit(&rtpQueue.stats.byteCountReceived, err, memory_order_relaxed);
+
         if (!atomic_exchange_explicit(&receivedDataFromPeer, true, memory_order_relaxed)) {
             Limelog("Received first video packet after %d ms\n", waitingForVideoMs);
 
