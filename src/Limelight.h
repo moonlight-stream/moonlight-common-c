@@ -1067,6 +1067,45 @@ uint32_t LiGetHostFeatureFlags(void);
 char* LiGeneratePairingPin(void);
 void LiFreePairingPin(char* pin);
 
+typedef struct _CLIENT_KEYPAIR {
+    const char* clientCertPem;
+    const char* clientKeyPem;
+} CLIENT_KEYPAIR, *PCLIENT_KEYPAIR;
+
+typedef struct _CLIENT_KEYPAIR_CONFIG {
+    // Optional; defaults to "RSA". Supported values include "RSA", "EC"/"ECDSA"
+    // (OpenSSL 1.1+), or any OpenSSL 3.0+ EVP_PKEY_Q_keygen algorithm name
+    // (e.g., "ED25519", "ML-DSA-65" on OpenSSL 3.5+).
+    const char* algorithm;
+
+    // Optional; key size in bits for "RSA" (defaults to "4096"), or curve name
+    // for "EC"/"ECDSA" (defaults to "P-384"). Must be NULL for algorithms that
+    // do not accept a parameter.
+    const char* parameter;
+
+    // Optional; Subject/Issuer Common Name (UTF-8, max 64 characters per RFC 5280).
+    // Defaults to "NVIDIA GameStream Client" if NULL or empty.
+    const char* commonName;
+
+    // Optional; certificate validity period in days from the current time. Defaults to
+    // 7300 (20 years) if 0. notBefore is backdated by 2 days to tolerate timezone/RTC skew,
+    // so total certificate span is validityDays + 2 days.
+    uint32_t validityDays;
+} CLIENT_KEYPAIR_CONFIG, *PCLIENT_KEYPAIR_CONFIG;
+
+// This function generates an RFC 5280-compliant self-signed X.509v3 client
+// certificate and private key PEM pair. Pass NULL (or a zero-initialized config)
+// to use all defaults (RSA-4096, CN="NVIDIA GameStream Client", 20-year validity).
+//
+// GeForce Experience only supports pairing with RSA-2048 client certificates,
+// so the default must be overridden using an explicit CLIENT_KEYPAIR_CONFIG
+// specifying RSA-2048 to support pairing with those legacy hosts.
+//
+// Returns NULL if any specified config option is invalid or unsupported.
+// The returned keypair must be freed by calling LiFreeClientKeyPair().
+PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG* config);
+void LiFreeClientKeyPair(PCLIENT_KEYPAIR keyPair);
+
 typedef struct _PAIRING_CONTEXT PAIRING_CONTEXT, *PPAIRING_CONTEXT;
 
 typedef struct _PAIRING_CONFIG {

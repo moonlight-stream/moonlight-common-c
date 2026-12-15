@@ -94,6 +94,15 @@ bool PltGetCertSignature(PPLT_CERT cert, unsigned char** signature, size_t* sign
 PPLT_PRIVATE_KEY PltParsePemPrivateKey(const char* keyPem, size_t keyPemLength);
 void PltFreePrivateKey(PPLT_PRIVATE_KEY key);
 
+PPLT_PRIVATE_KEY PltGenerateRsaPrivateKey(int bits);
+PPLT_PRIVATE_KEY PltGenerateEcPrivateKey(const char* curve);
+PPLT_PRIVATE_KEY PltGenerateCustomPrivateKey(const char* algorithm);
+bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
+                                        const char* commonName,
+                                        uint32_t validityDays,
+                                        char** certPem,
+                                        char** keyPem);
+
 bool PltSignData(PPLT_PRIVATE_KEY key,
                  const unsigned char* data, size_t dataLength,
                  unsigned char** signature, size_t* signatureLength);

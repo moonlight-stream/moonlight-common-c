@@ -8,6 +8,10 @@
 #define DEFAULT_UNIQUE_ID "0123456789ABCDEF"
 #define DEFAULT_DEVICE_NAME "roth"
 #define DEFAULT_PAIRING_PIN_LEN 4
+#define DEFAULT_CLIENT_KEY_RSA_BITS 4096
+#define DEFAULT_CLIENT_KEY_EC_CURVE "P-384"
+#define DEFAULT_CLIENT_CERT_CN "NVIDIA GameStream Client"
+#define DEFAULT_CLIENT_CERT_VALIDITY_DAYS (365U * 20)
 #define PAIRING_REQUEST_TIMEOUT_MS 5000
 
 #define PAIRING_SALT_LEN 16
@@ -1340,4 +1344,100 @@ char* LiGeneratePairingPin(void)
 void LiFreePairingPin(char* pin)
 {
     freeZeroString(pin);
+}
+
+PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG* config)
+{
+    const char* algo = (config != NULL && config->algorithm != NULL && config->algorithm[0] != '\0')
+                           ? config->algorithm
+                           : NULL;
+    const char* param = (config != NULL && config->parameter != NULL && config->parameter[0] != '\0')
+                            ? config->parameter
+                            : NULL;
+    const char* cn = (config != NULL && config->commonName != NULL && config->commonName[0] != '\0')
+                         ? config->commonName
+                         : DEFAULT_CLIENT_CERT_CN;
+    uint32_t validityDays = (config != NULL && config->validityDays != 0)
+                                ? config->validityDays
+                                : DEFAULT_CLIENT_CERT_VALIDITY_DAYS;
+    PPLT_PRIVATE_KEY key = NULL;
+    char* certPem = NULL;
+    char* keyPem = NULL;
+    PCLIENT_KEYPAIR keyPair = NULL;
+
+    if (validityDays > (uint32_t)INT_MAX) {
+        Limelog("Invalid certificate validityDays: %u\n", validityDays);
+        return NULL;
+    }
+
+    if (algo == NULL) {
+        if (param != NULL) {
+            Limelog("Ignoring key parameter without key algorithm: %s\n", param);
+            return NULL;
+        }
+        key = PltGenerateRsaPrivateKey(DEFAULT_CLIENT_KEY_RSA_BITS);
+    }
+    else if (strcmp(algo, "RSA") == 0) {
+        int bits = (param != NULL) ? atoi(param) : DEFAULT_CLIENT_KEY_RSA_BITS;
+        if (bits <= 0) {
+            Limelog("Invalid key parameter for RSA: %s\n", param);
+            return NULL;
+        }
+        Limelog("Generating custom client key: RSA %d\n", bits);
+        key = PltGenerateRsaPrivateKey(bits);
+    }
+    else if (strcmp(algo, "EC") == 0 || strcmp(algo, "ECDSA") == 0) {
+        const char* curve = (param != NULL) ? param : DEFAULT_CLIENT_KEY_EC_CURVE;
+        Limelog("Generating custom client key: EC %s\n", curve);
+        key = PltGenerateEcPrivateKey(curve);
+    }
+    else {
+        if (param != NULL) {
+            Limelog("Unsupported key parameter for algorithm %s: %s\n", algo, param);
+            return NULL;
+        }
+        Limelog("Generating custom client key: %s\n", algo);
+        key = PltGenerateCustomPrivateKey(algo);
+    }
+
+    if (key == NULL) {
+        Limelog("Failed to generate client key for algorithm %s\n", algo != NULL ? algo : "RSA");
+        goto cleanup;
+    }
+
+    if (!PltGenerateSelfSignedCertAndKeyPem(key,
+                                            cn,
+                                            validityDays,
+                                            &certPem,
+                                            &keyPem)) {
+        Limelog("Failed to sign newly generated client certificate\n");
+        goto cleanup;
+    }
+
+    keyPair = calloc(1, sizeof(*keyPair));
+    if (keyPair == NULL) {
+        goto cleanup;
+    }
+
+    keyPair->clientCertPem = certPem;
+    keyPair->clientKeyPem = keyPem;
+    certPem = NULL;
+    keyPem = NULL;
+
+cleanup:
+    PltFreePrivateKey(key);
+    free(certPem);
+    freeZeroString(keyPem);
+    return keyPair;
+}
+
+void LiFreeClientKeyPair(PCLIENT_KEYPAIR keyPair)
+{
+    if (keyPair == NULL) {
+        return;
+    }
+
+    free((void*)keyPair->clientCertPem);
+    freeZeroString((char*)keyPair->clientKeyPem);
+    free(keyPair);
 }
