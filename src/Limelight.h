@@ -1076,6 +1076,10 @@ typedef struct _CLIENT_KEYPAIR_CONFIG {
     // Optional; defaults to "RSA". Supported values include "RSA", "EC"/"ECDSA"
     // (OpenSSL 1.1+), or any OpenSSL 3.0+ EVP_PKEY_Q_keygen algorithm name
     // (e.g., "ED25519", "ML-DSA-65" on OpenSSL 3.5+).
+    //
+    // When compiled with OpenSSL 4.0 and later, ML-DSA private keys default to
+    // the more compatible "seed" form. OpenSSL 3.x will write keys in "both"
+    // form which some cryptography libraries will reject.
     const char* algorithm;
 
     // Optional; key size in bits for "RSA" (defaults to "4096"), or curve name

@@ -50,6 +50,11 @@ static bool ensurePsaCryptoInit(void) {
 #endif
 #include <openssl/objects.h>
 #include <openssl/opensslv.h>
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+#include <openssl/core_names.h>
+#include <openssl/encoder.h>
+#include <openssl/params.h>
+#endif
 #include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
@@ -1309,6 +1314,29 @@ static bool addCertExtension(X509* cert, X509V3_CTX* ctx, int nid, const char* v
     return added == 1;
 }
 
+static bool writePrivateKeyPem(BIO* biokey, EVP_PKEY* pkey) {
+#if defined(OSSL_PKEY_PARAM_OUTPUT_FORMATS)
+    OSSL_ENCODER_CTX* ectx = OSSL_ENCODER_CTX_new_for_pkey(
+        pkey, EVP_PKEY_KEYPAIR, "PEM", "PrivateKeyInfo", NULL);
+    if (ectx != NULL) {
+        OSSL_PARAM params[] = {
+            OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_OUTPUT_FORMATS, "seed-only", 0),
+            OSSL_PARAM_construct_end()
+        };
+
+        if (OSSL_ENCODER_CTX_set_params(ectx, params) == 1) {
+            bool ok = OSSL_ENCODER_to_bio(ectx, biokey) == 1;
+            OSSL_ENCODER_CTX_free(ectx);
+            return ok;
+        }
+
+        OSSL_ENCODER_CTX_free(ectx);
+    }
+#endif
+
+    return PEM_write_bio_PrivateKey(biokey, pkey, NULL, NULL, 0, NULL, NULL) == 1;
+}
+
 bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
                                         const char* commonName,
                                         uint32_t validityDays,
@@ -1384,7 +1412,7 @@ bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
         goto cleanup;
     }
 
-    if (PEM_write_bio_PrivateKey(biokey, key->pkey, NULL, NULL, 0, NULL, NULL) != 1 ||
+    if (!writePrivateKeyPem(biokey, key->pkey) ||
         PEM_write_bio_X509(biocert, cert) != 1) {
         goto cleanup;
     }
