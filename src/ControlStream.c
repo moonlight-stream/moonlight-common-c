@@ -973,7 +973,7 @@ static void controlReceiveThreadFunc(void* context) {
 
     while (!PltIsThreadInterrupted(&controlReceiveThread)) {
         ENetEvent event;
-        enet_uint32 waitTimeMs;
+        enet_uint32 waitTimeMs = 0;
 
         PltLockMutex(&enetMutex);
 
@@ -1389,8 +1389,8 @@ static void referenceFrameControlFunc(void* context) {
 
     while (!PltIsThreadInterrupted(&invalidateRefFramesThread)) {
         PQUEUED_REFERENCE_FRAME_CONTROL qfit;
-        uint32_t invalidateStartFrame;
-        uint32_t invalidateEndFrame;
+        uint32_t invalidateStartFrame = 0;
+        uint32_t invalidateEndFrame = 0;
         bool invalidate = false;
 
         // Wait for a reference frame control message or a request to shutdown

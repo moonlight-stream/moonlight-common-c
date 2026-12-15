@@ -176,7 +176,7 @@ unsigned int LiTestClientConnectivity(const char* testServer, unsigned short ref
 
                 // Send a few packets since UDP is unreliable
                 for (j = 0; j < 3; j++) {
-                    err = sendto(sockets[i], buf, sizeof(buf), 0, (struct sockaddr*)&address, address_length);
+                    err = (int)sendto(sockets[i], buf, sizeof(buf), 0, (struct sockaddr*)&address, address_length);
                     if (err < 0) {
                         err = (int)LastSocketError();
                         Limelog("Failed to send test packet to UDP %u: %d\n", LiGetPortFromPortFlagIndex(i), err);
@@ -261,7 +261,7 @@ unsigned int LiTestClientConnectivity(const char* testServer, unsigned short ref
                     testPortFlags &= ~(1U << portIndex);
 
                     // Check if the socket can be successfully read now
-                    err = recvfrom(sockets[portIndex], buf, sizeof(buf), 0, NULL, NULL);
+                    err = (int)recvfrom(sockets[portIndex], buf, sizeof(buf), 0, NULL, NULL);
                     if (err >= 0) {
                         // The UDP test was a success.
                         failingPortFlags &= ~(1U << portIndex);
