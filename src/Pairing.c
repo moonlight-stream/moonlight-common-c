@@ -813,7 +813,7 @@ static int handleServerInfoStage(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextR
 
 static int emitGetServerCertRequest(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextRequest) {
     uint8_t salt[PAIRING_SALT_LEN];
-    size_t pinLen;
+    size_t pinLen = 0;
     uint8_t* saltedPin = NULL;
     uint8_t keyHash[PAIRING_HASH_LEN];
     size_t keyHashLen = 0;
