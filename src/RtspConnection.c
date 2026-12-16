@@ -2,6 +2,9 @@
 #include "Rtsp.h"
 #include "VideoFormats.h"
 
+#include <errno.h>
+#include <limits.h>
+
 #define RTSP_CONNECT_TIMEOUT_SEC 10
 #define RTSP_RECEIVE_TIMEOUT_SEC 15
 #define RTSP_RETRY_DELAY_MS 500
@@ -746,8 +749,14 @@ bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* va
     }
 
     // Read the integer up to the newline at the end of the SDP attribute
-    *val = strtoul(valst + 1, NULL, 0);
+    char* endPtr;
+    errno = 0;
+    unsigned long long parsedVal = strtoull(valst + 1, &endPtr, 0);
+    if (endPtr == valst + 1 || errno == ERANGE || parsedVal > UINT32_MAX) {
+        return false;
+    }
 
+    *val = (uint32_t)parsedVal;
     return true;
 }
 
@@ -765,8 +774,14 @@ bool parseSdpAttributeToInt(const char* payload, const char* name, int* val) {
     }
 
     // Read the integer up to the newline at the end of the SDP attribute
-    *val = strtol(valst + 1, NULL, 0);
+    char* endPtr;
+    errno = 0;
+    long long parsedVal = strtoll(valst + 1, &endPtr, 0);
+    if (endPtr == valst + 1 || errno == ERANGE || parsedVal < INT_MIN || parsedVal > INT_MAX) {
+        return false;
+    }
 
+    *val = (int)parsedVal;
     return true;
 }
 
