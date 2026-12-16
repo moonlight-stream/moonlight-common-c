@@ -1,4 +1,5 @@
 #include "Limelight-internal.h"
+#include "Clipboard.h"
 
 // This is a private header, but it just contains some time macros
 #include <enet/time.h>
@@ -88,6 +89,8 @@ typedef struct _QUEUED_ASYNC_CALLBACK {
             uint8_t left[DS_EFFECT_PAYLOAD_SIZE];
             uint8_t right[DS_EFFECT_PAYLOAD_SIZE];
         } dsAdaptiveTrigger;
+        // CLIPBOARD_OFFER, CLIPBOARD_REQUEST, or CLIPBOARD_ASSEMBLER holding complete data
+        void* clipboard;
     } data;
     LINKED_BLOCKING_QUEUE_ENTRY entry;
 } QUEUED_ASYNC_CALLBACK, *PQUEUED_ASYNC_CALLBACK;
@@ -149,6 +152,8 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
 #define PAYLOAD_START_B               "\x00"
 #define PAYLOAD_LEN_START_B           1
 
+static CLIPBOARD_ASSEMBLER clipboardAssembler;
+
 #define CONTROL_STREAM_TIMEOUT_SEC 10
 #define CONTROL_STREAM_LINGER_TIMEOUT_SEC 2
 
@@ -194,6 +199,28 @@ static void freeBasicLbqList(PLINKED_BLOCKING_QUEUE_ENTRY entry) {
     }
 }
 
+static void freeAsyncCallback(PQUEUED_ASYNC_CALLBACK queuedCb) {
+    if (queuedCb->packetType == SS_CLIPBOARD_DATA_PTYPE) {
+        free(((PCLIPBOARD_ASSEMBLER)queuedCb->data.clipboard)->data);
+    }
+    if (queuedCb->packetType == SS_CLIPBOARD_OFFER_PTYPE ||
+            queuedCb->packetType == SS_CLIPBOARD_REQUEST_PTYPE ||
+            queuedCb->packetType == SS_CLIPBOARD_DATA_PTYPE) {
+        free(queuedCb->data.clipboard);
+    }
+    free(queuedCb);
+}
+
+static void freeAsyncCallbackList(PLINKED_BLOCKING_QUEUE_ENTRY entry) {
+    PLINKED_BLOCKING_QUEUE_ENTRY nextEntry;
+
+    while (entry != NULL) {
+        nextEntry = entry->flink;
+        freeAsyncCallback((PQUEUED_ASYNC_CALLBACK)entry->data);
+        entry = nextEntry;
+    }
+}
+
 // Cleans up control stream
 void destroyControlStream(void) {
     LC_ASSERT(atomic_load_explicit(&stopping, memory_order_relaxed));
@@ -202,7 +229,8 @@ void destroyControlStream(void) {
     PltCloseEvent(&idrFrameRequiredEvent);
     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&referenceFrameControlQueue));
     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&frameFecStatusQueue));
-    freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&asyncCallbackQueue));
+    freeAsyncCallbackList(LbqDestroyLinkedBlockingQueue(&asyncCallbackQueue));
+    ClipboardAssemblerReset(&clipboardAssembler);
 
     PltDeleteMutex(&hdrMutex);
     PltDeleteMutex(&enetMutex);
@@ -884,13 +912,34 @@ static void asyncCallbackThreadFunc(void* context) {
                                                   queuedCb->data.dsAdaptiveTrigger.left,
                                                   queuedCb->data.dsAdaptiveTrigger.right);
             break;
+        case SS_CLIPBOARD_OFFER_PTYPE: {
+            PCLIPBOARD_OFFER offer = queuedCb->data.clipboard;
+            const char* mimeTypes[SS_CLIPBOARD_MIME_TYPES_MAX];
+            int i;
+
+            for (i = 0; i < offer->mimeTypeCount; i++) {
+                mimeTypes[i] = offer->mimeTypes[i];
+            }
+            ListenerCallbacks.clipboardOffer(mimeTypes, offer->mimeTypeCount, offer->sequence);
+            break;
+        }
+        case SS_CLIPBOARD_REQUEST_PTYPE: {
+            PCLIPBOARD_REQUEST request = queuedCb->data.clipboard;
+            ListenerCallbacks.clipboardRequest(request->mimeType, request->sequence);
+            break;
+        }
+        case SS_CLIPBOARD_DATA_PTYPE: {
+            PCLIPBOARD_ASSEMBLER data = queuedCb->data.clipboard;
+            ListenerCallbacks.clipboardData(data->mimeType, data->data, data->length, data->sequence);
+            break;
+        }
         default:
             // Unhandled packet type from queueAsyncCallback()
             LC_ASSERT(false);
             break;
         }
 
-        free(queuedCb);
+        freeAsyncCallback(queuedCb);
     }
 }
 
@@ -900,7 +949,10 @@ static bool needsAsyncCallback(unsigned short packetType) {
            packetType == PTYPE_SET_MOTION_EVENT ||
            packetType == PTYPE_SET_RGB_LED ||
            packetType == PTYPE_HDR_INFO ||
-           packetType == PTYPE_DS_ADAPTIVE_TRIGGERS;
+           packetType == PTYPE_DS_ADAPTIVE_TRIGGERS ||
+           packetType == SS_CLIPBOARD_OFFER_PTYPE ||
+           packetType == SS_CLIPBOARD_REQUEST_PTYPE ||
+           packetType == SS_CLIPBOARD_DATA_PTYPE;
 }
 
 static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLength) {
@@ -954,6 +1006,56 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.left, DS_EFFECT_PAYLOAD_SIZE);
         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.right, DS_EFFECT_PAYLOAD_SIZE);
     }
+    else if (ctlHdr->type == SS_CLIPBOARD_OFFER_PTYPE) {
+        PCLIPBOARD_OFFER offer = malloc(sizeof(*offer));
+        if (offer == NULL || !ClipboardDecodeOffer((uint8_t*)(ctlHdr + 1), packetLength - (int)sizeof(*ctlHdr), offer)) {
+            free(offer);
+            free(queuedCb);
+            return;
+        }
+
+        queuedCb->data.clipboard = offer;
+    }
+    else if (ctlHdr->type == SS_CLIPBOARD_REQUEST_PTYPE) {
+        PCLIPBOARD_REQUEST request = malloc(sizeof(*request));
+        if (request == NULL || !ClipboardDecodeRequest((uint8_t*)(ctlHdr + 1), packetLength - (int)sizeof(*ctlHdr), request)) {
+            free(request);
+            free(queuedCb);
+            return;
+        }
+
+        queuedCb->data.clipboard = request;
+    }
+    else if (ctlHdr->type == SS_CLIPBOARD_DATA_PTYPE) {
+        CLIPBOARD_CHUNK chunk;
+        PCLIPBOARD_ASSEMBLER data;
+
+        if (!ClipboardDecodeChunk((uint8_t*)(ctlHdr + 1), packetLength - (int)sizeof(*ctlHdr), &chunk)) {
+            Limelog("Dropping malformed clipboard data\n");
+            free(queuedCb);
+            return;
+        }
+
+        // Data is passed to the client only once all of its chunks have arrived
+        if (ClipboardAssemblerAdd(&clipboardAssembler, &chunk) != 1) {
+            free(queuedCb);
+            return;
+        }
+
+        data = malloc(sizeof(*data));
+        if (data == NULL) {
+            ClipboardAssemblerReset(&clipboardAssembler);
+            free(queuedCb);
+            return;
+        }
+
+        // Move the joined data out of the assembler
+        *data = clipboardAssembler;
+        clipboardAssembler.data = NULL;
+        ClipboardAssemblerReset(&clipboardAssembler);
+
+        queuedCb->data.clipboard = data;
+    }
     else {
         // Unhandled packet type from needsAsyncCallback()
         LC_ASSERT(false);
@@ -964,7 +1066,7 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
     err = LbqOfferQueueItem(&asyncCallbackQueue, queuedCb, &queuedCb->entry);
     if (err != LBQ_SUCCESS) {
         Limelog("Failed to queue async callback: %d\n", err);
-        free(queuedCb);
+        freeAsyncCallback(queuedCb);
     }
 }
 
