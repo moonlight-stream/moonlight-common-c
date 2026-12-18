@@ -38,6 +38,8 @@ static void purgeListEntries(PRTPV_QUEUE_LIST list) {
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue) {
     purgeListEntries(&queue->pendingFecBlockList);
     purgeListEntries(&queue->completedFecBlockList);
+    reed_solomon_release(queue->rs);
+    queue->rs = NULL;
 }
 
 static void insertEntryIntoList(PRTPV_QUEUE_LIST list, PRTPV_QUEUE_ENTRY entry) {
@@ -250,7 +252,6 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
         return 0;
     }
 
-    reed_solomon* rs = NULL;
     unsigned char** packets = calloc(totalPackets, sizeof(unsigned char*));
     unsigned char* marks = calloc(totalPackets, sizeof(unsigned char));
     if (packets == NULL || marks == NULL) {
@@ -258,12 +259,17 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
         goto cleanup;
     }
 
-    rs = reed_solomon_new(queue->bufferDataPackets, queue->bufferParityPackets);
+    if (queue->rs == NULL ||
+            (uint32_t)queue->rs->ds != queue->bufferDataPackets ||
+            (uint32_t)queue->rs->ps != queue->bufferParityPackets) {
+        reed_solomon_release(queue->rs);
+        queue->rs = reed_solomon_new(queue->bufferDataPackets, queue->bufferParityPackets);
+    }
 
     // This could happen in an OOM condition, but it could also mean the FEC data
     // that we fed to reed_solomon_new() is bogus, so we'll assert to get a better look.
-    LC_ASSERT(rs != NULL);
-    if (rs == NULL) {
+    LC_ASSERT(queue->rs != NULL);
+    if (queue->rs == NULL) {
         ret = -3;
         goto cleanup;
     }
@@ -331,7 +337,7 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
         }
     }
 
-    ret = reed_solomon_decode(rs, packets, marks, totalPackets, receiveSize);
+    ret = reed_solomon_decode(queue->rs, packets, marks, totalPackets, receiveSize);
 
     // We should always provide enough parity to recover the missing data successfully.
     // If this fails, something is probably wrong with our FEC state.
@@ -454,8 +460,6 @@ cleanup_packets:
     }
 
 cleanup:
-    reed_solomon_release(rs);
-
     if (packets != NULL)
         free(packets);
 
