@@ -67,7 +67,20 @@ typedef struct _BUFFER_DESC {
 typedef struct _LENTRY_INTERNAL {
     LENTRY entry;
     void* allocPtr;
+    bool packetBacked;
 } LENTRY_INTERNAL, *PLENTRY_INTERNAL;
+
+_Static_assert(sizeof(LENTRY_INTERNAL) <= sizeof(RTPV_QUEUE_ENTRY),
+               "LENTRY_INTERNAL must fit inside RTPV_QUEUE_ENTRY");
+
+static void freeLentryInternal(PLENTRY_INTERNAL entry) {
+    if (entry->packetBacked) {
+        RtpvFreePacket(entry->allocPtr);
+    }
+    else {
+        free(entry->allocPtr);
+    }
+}
 
 #define H264_NAL_TYPE(x) ((x) & 0x1F)
 #define HEVC_NAL_TYPE(x) (((x) & 0x7E) >> 1)
@@ -125,7 +138,7 @@ static void cleanupFrameState(void) {
     while (nalChainHead != NULL) {
         lastEntry = (PLENTRY_INTERNAL)nalChainHead;
         nalChainHead = lastEntry->entry.next;
-        free(lastEntry->allocPtr);
+        freeLentryInternal(lastEntry);
     }
 
     nalChainTail = NULL;
@@ -329,7 +342,7 @@ void LiCompleteVideoFrame(VIDEO_FRAME_HANDLE handle, int drStatus) {
     while (qdu->decodeUnit.bufferList != NULL) {
         lastEntry = (PLENTRY_INTERNAL)qdu->decodeUnit.bufferList;
         qdu->decodeUnit.bufferList = lastEntry->entry.next;
-        free(lastEntry->allocPtr);
+        freeLentryInternal(lastEntry);
     }
 
     // We will have stack-allocated entries iff we have a direct-submit decoder
@@ -688,6 +701,7 @@ static bool queueFragment(PLENTRY_INTERNAL* existingEntry, char* data, int offse
         // the data already resides within the LENTRY allocation.
         if (existingEntry == NULL || *existingEntry == NULL) {
             entry->allocPtr = entry;
+            entry->packetBacked = false;
 
             entry->entry.data = (char*)(entry + 1);
             memcpy(entry->entry.data, &data[offset], entry->entry.length);
@@ -697,6 +711,7 @@ static bool queueFragment(PLENTRY_INTERNAL* existingEntry, char* data, int offse
 
             // The caller should have already set this up for us
             LC_ASSERT(entry->allocPtr != NULL);
+            LC_ASSERT(entry->packetBacked);
 
             // We now own the packet buffer and will manage freeing it
             *existingEntry = NULL;
@@ -1278,9 +1293,9 @@ void queueRtpPacket(PRTPV_QUEUE_ENTRY queueEntryPtr) {
     // Reuse the memory reserved for the RTPFEC_QUEUE_ENTRY to store the LENTRY_INTERNAL
     // now that we're in the depacketizer. We saved a copy of the real FEC queue entry
     // on the stack here so we can safely modify this memory in place.
-    LC_ASSERT(sizeof(LENTRY_INTERNAL) <= sizeof(RTPV_QUEUE_ENTRY));
     PLENTRY_INTERNAL existingEntry = (PLENTRY_INTERNAL)queueEntryPtr;
     existingEntry->allocPtr = queueEntry.packet;
+    existingEntry->packetBacked = true;
 
     processRtpPayload((PNV_VIDEO_PACKET)(((char*)queueEntry.packet) + dataOffset),
                       queueEntry.length - dataOffset,
@@ -1291,7 +1306,7 @@ void queueRtpPacket(PRTPV_QUEUE_ENTRY queueEntryPtr) {
 
     if (existingEntry != NULL) {
         // processRtpPayload didn't want this packet, so just free it
-        free(existingEntry->allocPtr);
+        freeLentryInternal(existingEntry);
     }
 }
 
