@@ -10,6 +10,11 @@ on:
       - synchronize
       - reopened
   push:
+    branches:
+      - '**'
+      - '!renovate/**'
+    tags:
+      - '**'
 
 concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
