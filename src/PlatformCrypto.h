@@ -110,3 +110,28 @@ bool PltSignData(PPLT_PRIVATE_KEY key,
 bool PltVerifySignature(PPLT_CERT cert,
                         const unsigned char* data, size_t dataLength,
                         const unsigned char* signature, size_t signatureLength);
+
+#define PLT_TLS_PROBE_OK            0
+#define PLT_TLS_PROBE_UNSUPPORTED  -1
+#define PLT_TLS_PROBE_TLS_FAILED   -2
+#define PLT_TLS_PROBE_CRYPTO_ERROR -3
+#define PLT_TLS_PROBE_HOST_MISMATCH -4
+
+int PltProbeServerTlsIdentity(SOCKET sock,
+                              const char* sniHost,
+                              const char* verifyHost,
+                              bool verifyHostIsIp,
+                              uint32_t timeoutMs,
+                              bool* isSelfSigned,
+                              unsigned char* spkiSha256,
+                              size_t* spkiSha256Length,
+                              char** peerCertChainPem);
+
+int PltInspectCertChainPem(const char* certChainPem,
+                           size_t certChainPemLength,
+                           const char* verifyHost,
+                           bool verifyHostIsIp,
+                           bool* isSelfSigned,
+                           unsigned char* spkiSha256,
+                           size_t* spkiSha256Length,
+                           char** normalizedCertChainPem);

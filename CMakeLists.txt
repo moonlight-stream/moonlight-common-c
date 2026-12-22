@@ -62,7 +62,7 @@ if (USE_MBEDTLS)
   endif()
 else()
   find_package(OpenSSL 1.0.2 REQUIRED)
-  target_link_libraries(moonlight-common-c PRIVATE ${OPENSSL_CRYPTO_LIBRARY})
+  target_link_libraries(moonlight-common-c PRIVATE ${OPENSSL_SSL_LIBRARY} ${OPENSSL_CRYPTO_LIBRARY})
   target_include_directories(moonlight-common-c SYSTEM PRIVATE ${OPENSSL_INCLUDE_DIR})
 endif()
 

@@ -1191,6 +1191,74 @@ int LiNextPairingStep(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextRequest, con
 
 void LiFreeHttpRequestData(PHTTP_REQUEST_DATA data);
 
+// Status codes returned by LiFetchServerIdentity() and LiComputeServerIdentityFromCert().
+// Non-negative values indicate success (*identity is populated and must be
+// freed with LiFreeServerIdentity()). Negative values indicate failure.
+#define LI_SID_OK              0  // Single self-signed cert; serverId is "spki-" + SHA-256 hex of SPKI
+#define LI_SID_VERIFY_TRUST    1  // CA-issued cert; caller must verify CA trust before persisting serverId ("ca-" + SHA-256 hex)
+#define LI_SID_FAILED         -1  // Invalid arguments, allocation failure, or unsupported crypto backend
+#define LI_SID_CONNECT_FAILED -2  // DNS resolution or TCP connect failed or timed out
+#define LI_SID_TLS_FAILED     -3  // TLS handshake failed or timed out
+#define LI_SID_CRYPTO_ERROR   -4  // Certificate inspection or hashing failed
+#define LI_SID_HOST_MISMATCH  -5  // CA-issued certificate SAN/subject does not match the provided address
+
+#define LI_SID_PREFIX_SPKI "spki-"
+#define LI_SID_PREFIX_CA   "ca-"
+
+typedef struct _SERVER_IDENTITY {
+    // Deterministic local ID string for indexing this host:
+    // - On LI_SID_OK (single self-signed leaf cert): LI_SID_PREFIX_SPKI followed
+    //   by the lowercase hex SHA-256 of the leaf certificate's DER-encoded
+    //   SubjectPublicKeyInfo.
+    // - On LI_SID_VERIFY_TRUST (CA-issued cert): LI_SID_PREFIX_CA followed by
+    //   the lowercase hex SHA-256 derived from the canonicalized server address
+    //   and HTTPS port.
+    const char* serverId;
+
+    // PEM-encoded certificate chain presented by the server (leaf certificate
+    // first, followed by any intermediate certificates). On LI_SID_VERIFY_TRUST,
+    // the caller must verify this chain against its platform/OS CA trust store
+    // and target address before persisting or trusting serverId.
+    const char* peerCertChainPem;
+} SERVER_IDENTITY, *PSERVER_IDENTITY;
+
+// Connects to the server's HTTPS port, completes a TLS handshake to prove the
+// server possesses the private key for its leaf certificate, and computes a
+// deterministic local ID string for indexing the host:
+//
+// - address: unbracketed server IP address (IPv4 or IPv6 literal) or DNS hostname.
+// - httpsPort: server HTTPS port (from /serverinfo HttpsPort).
+// - timeoutMs: total timeout in milliseconds for TCP connect and TLS handshake (0 = 5000 ms).
+// - identity: receives the allocated SERVER_IDENTITY on non-negative return.
+//
+// This function does NOT validate CA trust. On LI_SID_VERIFY_TRUST, the caller
+// must validate identity->peerCertChainPem against its CA trust store and the
+// server address before persisting identity->serverId.
+//
+// This function is thread-safe. On non-negative return, *identity must be freed
+// by calling LiFreeServerIdentity().
+int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t timeoutMs, PSERVER_IDENTITY* identity);
+
+// Computes a SERVER_IDENTITY offline from a PEM-encoded server certificate
+// (or certificate chain, leaf certificate first) without opening a network
+// connection. Useful for migrating previously pinned server certificates or
+// verifying that a pairing certificate matches a discovered server identity.
+//
+// - certChainPem: required; PEM-encoded leaf certificate (and optional intermediates).
+// - address: optional; required if the certificate is CA-issued (may be NULL
+//   when only self-signed certificates are expected).
+// - httpsPort: optional; required if the certificate is CA-issued (may be 0
+//   when only self-signed certificates are expected).
+// - identity: receives the allocated SERVER_IDENTITY on non-negative return.
+//
+// Returns LI_SID_OK for a single self-signed cert, LI_SID_VERIFY_TRUST for a
+// CA-issued cert (when address and httpsPort are provided), or a negative
+// LI_SID_* error code. On non-negative return, *identity must be freed by
+// calling LiFreeServerIdentity().
+int LiComputeServerIdentityFromCert(const char* certChainPem, const char* address, uint16_t httpsPort, PSERVER_IDENTITY* identity);
+
+void LiFreeServerIdentity(PSERVER_IDENTITY identity);
+
 #ifdef __cplusplus
 }
 #endif

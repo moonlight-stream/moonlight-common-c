@@ -1441,3 +1441,412 @@ void LiFreeClientKeyPair(PCLIENT_KEYPAIR keyPair)
     freeZeroString((char*)keyPair->clientKeyPem);
     free(keyPair);
 }
+
+static bool canonicalizeServerAddress(const char* address,
+                                      char** canonicalAddrOut,
+                                      char** verifyHostOut,
+                                      bool* isIpLiteralOut) {
+    size_t len;
+    char* canonical = NULL;
+    char* verifyHost = NULL;
+    struct in_addr in4;
+#ifdef AF_INET6
+    struct in6_addr in6;
+#endif
+
+    if (address == NULL || address[0] == '\0') {
+        return false;
+    }
+
+    len = strlen(address);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)address[i];
+        if (c <= 0x20 || c >= 0x7F || c == '[' || c == ']') {
+            return false;
+        }
+    }
+
+    if (inet_pton(AF_INET, address, &in4) == 1) {
+        char ip4Buf[INET_ADDRSTRLEN];
+        if (inet_ntop(AF_INET, &in4, ip4Buf, sizeof(ip4Buf)) == NULL) {
+            return false;
+        }
+
+        canonical = strdup(ip4Buf);
+        verifyHost = strdup(ip4Buf);
+        if (canonical == NULL || verifyHost == NULL) {
+            free(canonical);
+            free(verifyHost);
+            return false;
+        }
+
+        *canonicalAddrOut = canonical;
+        *verifyHostOut = verifyHost;
+        *isIpLiteralOut = true;
+        return true;
+    }
+
+#ifdef AF_INET6
+    {
+        const char* zoneSep = strchr(address, '%');
+        const char* ipv6Part = address;
+        char* ipv6Copy = NULL;
+        bool isV6 = false;
+
+        if (zoneSep != NULL) {
+            size_t ipv6Len = (size_t)(zoneSep - address);
+            if (ipv6Len == 0 || zoneSep[1] == '\0') {
+                return false;
+            }
+            ipv6Copy = malloc(ipv6Len + 1);
+            if (ipv6Copy == NULL) {
+                return false;
+            }
+            memcpy(ipv6Copy, address, ipv6Len);
+            ipv6Copy[ipv6Len] = '\0';
+            ipv6Part = ipv6Copy;
+        }
+
+        if (inet_pton(AF_INET6, ipv6Part, &in6) == 1) {
+            char ip6Buf[INET6_ADDRSTRLEN];
+            isV6 = true;
+            if (inet_ntop(AF_INET6, &in6, ip6Buf, sizeof(ip6Buf)) == NULL) {
+                free(ipv6Copy);
+                return false;
+            }
+
+            verifyHost = strdup(ip6Buf);
+            if (zoneSep != NULL) {
+                canonical = allocFormatString("[%s%s]", ip6Buf, zoneSep);
+            }
+            else {
+                canonical = allocFormatString("[%s]", ip6Buf);
+            }
+        }
+
+        free(ipv6Copy);
+
+        if (isV6) {
+            if (canonical == NULL || verifyHost == NULL) {
+                free(canonical);
+                free(verifyHost);
+                return false;
+            }
+
+            *canonicalAddrOut = canonical;
+            *verifyHostOut = verifyHost;
+            *isIpLiteralOut = true;
+            return true;
+        }
+    }
+#endif
+
+    // Reject unparsed colons (e.g., host:port or malformed IPv6)
+    if (strchr(address, ':') != NULL) {
+        return false;
+    }
+
+    // DNS hostname: lowercase ASCII and strip a single trailing root dot
+    {
+        size_t hostLen = len;
+        if (hostLen > 0 && address[hostLen - 1] == '.') {
+            hostLen--;
+        }
+        if (hostLen == 0) {
+            return false;
+        }
+
+        canonical = malloc(hostLen + 1);
+        if (canonical == NULL) {
+            return false;
+        }
+
+        for (size_t i = 0; i < hostLen; i++) {
+            canonical[i] = (char)tolower((unsigned char)address[i]);
+        }
+        canonical[hostLen] = '\0';
+
+        verifyHost = strdup(canonical);
+        if (verifyHost == NULL) {
+            free(canonical);
+            return false;
+        }
+    }
+
+    *canonicalAddrOut = canonical;
+    *verifyHostOut = verifyHost;
+    *isIpLiteralOut = false;
+    return true;
+}
+
+static int buildServerIdentity(bool isSelfSigned,
+                               const unsigned char* spkiHash,
+                               size_t spkiHashLen,
+                               const char* canonicalAddr,
+                               uint16_t httpsPort,
+                               char* peerCertChainPem,
+                               PSERVER_IDENTITY* identityOut) {
+    char* caInput = NULL;
+    char hashHex[(PAIRING_HASH_LEN * 2) + 1];
+    char* serverId = NULL;
+    PSERVER_IDENTITY out = NULL;
+    unsigned char caHash[PAIRING_HASH_LEN];
+    size_t caHashLen = 0;
+    int status;
+
+    if (isSelfSigned) {
+        if (spkiHashLen != PAIRING_HASH_LEN) {
+            free(peerCertChainPem);
+            return LI_SID_CRYPTO_ERROR;
+        }
+
+        hexEncodeInto(spkiHash, spkiHashLen, hashHex);
+        serverId = allocFormatString(LI_SID_PREFIX_SPKI "%s", hashHex);
+        if (serverId == NULL) {
+            free(peerCertChainPem);
+            return LI_SID_FAILED;
+        }
+
+        status = LI_SID_OK;
+    }
+    else {
+        if (canonicalAddr == NULL || httpsPort == 0) {
+            free(peerCertChainPem);
+            return LI_SID_FAILED;
+        }
+
+        caInput = allocFormatString("ca:%s:%u", canonicalAddr, (unsigned int)httpsPort);
+        if (caInput == NULL) {
+            free(peerCertChainPem);
+            return LI_SID_FAILED;
+        }
+
+        if (!PltHashData(HASH_ALGORITHM_SHA256,
+                         (const unsigned char*)caInput,
+                         strlen(caInput),
+                         caHash,
+                         &caHashLen) ||
+            caHashLen != PAIRING_HASH_LEN) {
+            free(caInput);
+            free(peerCertChainPem);
+            return LI_SID_CRYPTO_ERROR;
+        }
+        free(caInput);
+
+        hexEncodeInto(caHash, caHashLen, hashHex);
+        serverId = allocFormatString(LI_SID_PREFIX_CA "%s", hashHex);
+        if (serverId == NULL) {
+            free(peerCertChainPem);
+            return LI_SID_FAILED;
+        }
+
+        status = LI_SID_VERIFY_TRUST;
+    }
+
+    out = calloc(1, sizeof(*out));
+    if (out == NULL) {
+        free(serverId);
+        free(peerCertChainPem);
+        return LI_SID_FAILED;
+    }
+
+    out->serverId = serverId;
+    out->peerCertChainPem = peerCertChainPem;
+    *identityOut = out;
+    return status;
+}
+
+static int mapTlsProbeError(int probeStatus) {
+    if (probeStatus == PLT_TLS_PROBE_TLS_FAILED) {
+        return LI_SID_TLS_FAILED;
+    }
+    if (probeStatus == PLT_TLS_PROBE_CRYPTO_ERROR) {
+        return LI_SID_CRYPTO_ERROR;
+    }
+    if (probeStatus == PLT_TLS_PROBE_HOST_MISMATCH) {
+        return LI_SID_HOST_MISMATCH;
+    }
+    return LI_SID_FAILED;
+}
+
+int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t timeoutMs, PSERVER_IDENTITY* identity)
+{
+    uint32_t effectiveTimeoutMs;
+    uint64_t deadlineMs;
+    uint64_t now;
+    uint64_t remainingMs;
+    uint64_t connectTimeoutSec;
+    char* canonicalAddr = NULL;
+    char* verifyHost = NULL;
+    char* peerCertChainPem = NULL;
+    bool isIpLiteral = false;
+    bool socketsInitialized = false;
+    struct sockaddr_storage addr;
+    SOCKADDR_LEN addrLen = 0;
+    SOCKET sock = INVALID_SOCKET;
+    bool isSelfSigned = false;
+    unsigned char hash[PAIRING_HASH_LEN];
+    size_t hashLen = 0;
+    int probeStatus;
+    int result = LI_SID_FAILED;
+
+    if (identity == NULL) {
+        return LI_SID_FAILED;
+    }
+
+    *identity = NULL;
+
+    if (address == NULL || httpsPort == 0) {
+        return LI_SID_FAILED;
+    }
+
+    if (!canonicalizeServerAddress(address, &canonicalAddr, &verifyHost, &isIpLiteral)) {
+        return LI_SID_FAILED;
+    }
+
+    if (initializePlatformSockets() != 0) {
+        result = LI_SID_CONNECT_FAILED;
+        goto cleanup;
+    }
+    socketsInitialized = true;
+
+    effectiveTimeoutMs = (timeoutMs != 0) ? timeoutMs : PAIRING_REQUEST_TIMEOUT_MS;
+    deadlineMs = LiGetMillis() + effectiveTimeoutMs;
+
+    if (resolveHostName(address, AF_UNSPEC, httpsPort, &addr, &addrLen) != 0) {
+        result = LI_SID_CONNECT_FAILED;
+        goto cleanup;
+    }
+
+    now = LiGetMillis();
+    if (now >= deadlineMs) {
+        result = LI_SID_CONNECT_FAILED;
+        goto cleanup;
+    }
+    remainingMs = deadlineMs - now;
+    connectTimeoutSec = (remainingMs + 999) / 1000;
+    if (connectTimeoutSec < 1) {
+        connectTimeoutSec = 1;
+    }
+    else if (connectTimeoutSec > (uint64_t)(INT_MAX / 1000)) {
+        connectTimeoutSec = (uint64_t)(INT_MAX / 1000);
+    }
+
+    sock = connectTcpSocket(&addr, addrLen, httpsPort, (int)connectTimeoutSec);
+    if (sock == INVALID_SOCKET) {
+        result = LI_SID_CONNECT_FAILED;
+        goto cleanup;
+    }
+
+    enableNoDelay(sock);
+
+    now = LiGetMillis();
+    if (now >= deadlineMs) {
+        result = LI_SID_TLS_FAILED;
+        goto cleanup;
+    }
+    remainingMs = deadlineMs - now;
+
+    probeStatus = PltProbeServerTlsIdentity(sock,
+                                            isIpLiteral ? NULL : canonicalAddr,
+                                            verifyHost,
+                                            isIpLiteral,
+                                            remainingMs > UINT32_MAX ? UINT32_MAX : (uint32_t)remainingMs,
+                                            &isSelfSigned,
+                                            hash,
+                                            &hashLen,
+                                            &peerCertChainPem);
+    if (probeStatus != PLT_TLS_PROBE_OK) {
+        result = mapTlsProbeError(probeStatus);
+        goto cleanup;
+    }
+
+    result = buildServerIdentity(isSelfSigned,
+                                 hash,
+                                 hashLen,
+                                 canonicalAddr,
+                                 httpsPort,
+                                 peerCertChainPem,
+                                 identity);
+    peerCertChainPem = NULL;
+
+cleanup:
+    if (sock != INVALID_SOCKET) {
+        closeSocket(sock);
+    }
+    if (socketsInitialized) {
+        cleanupPlatformSockets();
+    }
+    free(peerCertChainPem);
+    free(verifyHost);
+    free(canonicalAddr);
+    return result;
+}
+
+int LiComputeServerIdentityFromCert(const char* certChainPem, const char* address, uint16_t httpsPort, PSERVER_IDENTITY* identity)
+{
+    char* canonicalAddr = NULL;
+    char* verifyHost = NULL;
+    char* normalizedCertChainPem = NULL;
+    bool isIpLiteral = false;
+    bool isSelfSigned = false;
+    unsigned char hash[PAIRING_HASH_LEN];
+    size_t hashLen = 0;
+    int inspectStatus;
+    int result = LI_SID_FAILED;
+
+    if (identity == NULL) {
+        return LI_SID_FAILED;
+    }
+
+    *identity = NULL;
+
+    if (certChainPem == NULL || certChainPem[0] == '\0') {
+        return LI_SID_FAILED;
+    }
+
+    if (address != NULL) {
+        if (!canonicalizeServerAddress(address, &canonicalAddr, &verifyHost, &isIpLiteral)) {
+            return LI_SID_FAILED;
+        }
+    }
+
+    inspectStatus = PltInspectCertChainPem(certChainPem,
+                                           strlen(certChainPem),
+                                           verifyHost,
+                                           isIpLiteral,
+                                           &isSelfSigned,
+                                           hash,
+                                           &hashLen,
+                                           &normalizedCertChainPem);
+    if (inspectStatus != PLT_TLS_PROBE_OK) {
+        result = mapTlsProbeError(inspectStatus);
+        goto cleanup;
+    }
+
+    result = buildServerIdentity(isSelfSigned,
+                                 hash,
+                                 hashLen,
+                                 canonicalAddr,
+                                 httpsPort,
+                                 normalizedCertChainPem,
+                                 identity);
+    normalizedCertChainPem = NULL;
+
+cleanup:
+    free(normalizedCertChainPem);
+    free(verifyHost);
+    free(canonicalAddr);
+    return result;
+}
+
+void LiFreeServerIdentity(PSERVER_IDENTITY identity)
+{
+    if (identity == NULL) {
+        return;
+    }
+
+    free((void*)identity->serverId);
+    free((void*)identity->peerCertChainPem);
+    free(identity);
+}
