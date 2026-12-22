@@ -859,6 +859,8 @@ int PltProbeServerTlsIdentity(SOCKET sock,
                               const char* sniHost,
                               const char* verifyHost,
                               bool verifyHostIsIp,
+                              const char* clientCertPem,
+                              const char* clientKeyPem,
                               uint32_t timeoutMs,
                               bool* isSelfSigned,
                               unsigned char* spkiSha256,
@@ -868,6 +870,8 @@ int PltProbeServerTlsIdentity(SOCKET sock,
     (void)sniHost;
     (void)verifyHost;
     (void)verifyHostIsIp;
+    (void)clientCertPem;
+    (void)clientKeyPem;
     (void)timeoutMs;
     (void)isSelfSigned;
     (void)spkiSha256;
@@ -1780,10 +1784,84 @@ static int inspectPeerCertChain(X509* leafCert,
     return PLT_TLS_PROBE_OK;
 }
 
+static bool configureClientCredentials(SSL_CTX* sslCtx,
+                                       const char* clientCertPem,
+                                       const char* clientKeyPem) {
+    BIO* certBio = NULL;
+    BIO* keyBio = NULL;
+    X509* leafCert = NULL;
+    EVP_PKEY* privateKey = NULL;
+    size_t certLen;
+    size_t keyLen;
+    bool success = false;
+
+    if (clientCertPem == NULL || clientCertPem[0] == '\0' ||
+        clientKeyPem == NULL || clientKeyPem[0] == '\0') {
+        return false;
+    }
+
+    certLen = strlen(clientCertPem);
+    keyLen = strlen(clientKeyPem);
+    if (certLen > (size_t)INT_MAX || keyLen > (size_t)INT_MAX) {
+        return false;
+    }
+
+    certBio = createBioFromBuffer(clientCertPem, certLen);
+    keyBio = createBioFromBuffer(clientKeyPem, keyLen);
+    if (certBio == NULL || keyBio == NULL) {
+        goto cleanup;
+    }
+
+    ERR_clear_error();
+    leafCert = PEM_read_bio_X509(certBio, NULL, NULL, NULL);
+    if (leafCert == NULL || SSL_CTX_use_certificate(sslCtx, leafCert) != 1) {
+        goto cleanup;
+    }
+
+    // Load any intermediate certificates in the client cert chain
+    for (;;) {
+        X509* extraCert = PEM_read_bio_X509(certBio, NULL, NULL, NULL);
+        if (extraCert == NULL) {
+            unsigned long err = ERR_peek_last_error();
+            if (ERR_GET_LIB(err) == ERR_LIB_PEM &&
+                ERR_GET_REASON(err) == PEM_R_NO_START_LINE) {
+                ERR_clear_error();
+                break;
+            }
+            goto cleanup;
+        }
+
+        // SSL_CTX_add_extra_chain_cert() takes ownership of extraCert on success
+        if (SSL_CTX_add_extra_chain_cert(sslCtx, extraCert) != 1) {
+            X509_free(extraCert);
+            goto cleanup;
+        }
+    }
+
+    privateKey = PEM_read_bio_PrivateKey(keyBio, NULL, NULL, (void*)"");
+    if (privateKey == NULL ||
+        SSL_CTX_use_PrivateKey(sslCtx, privateKey) != 1 ||
+        SSL_CTX_check_private_key(sslCtx) != 1) {
+        goto cleanup;
+    }
+
+    success = true;
+
+cleanup:
+    EVP_PKEY_free(privateKey);
+    X509_free(leafCert);
+    BIO_free_all(keyBio);
+    BIO_free_all(certBio);
+    ERR_clear_error();
+    return success;
+}
+
 int PltProbeServerTlsIdentity(SOCKET sock,
                               const char* sniHost,
                               const char* verifyHost,
                               bool verifyHostIsIp,
+                              const char* clientCertPem,
+                              const char* clientKeyPem,
                               uint32_t timeoutMs,
                               bool* isSelfSigned,
                               unsigned char* spkiSha256,
@@ -1796,6 +1874,8 @@ int PltProbeServerTlsIdentity(SOCKET sock,
     int result = PLT_TLS_PROBE_TLS_FAILED;
 
     LC_ASSERT(sock != INVALID_SOCKET);
+    LC_ASSERT(clientCertPem != NULL && clientCertPem[0] != '\0');
+    LC_ASSERT(clientKeyPem != NULL && clientKeyPem[0] != '\0');
     LC_ASSERT(isSelfSigned != NULL);
     LC_ASSERT(spkiSha256 != NULL);
     LC_ASSERT(spkiSha256Length != NULL);
@@ -1825,6 +1905,11 @@ int PltProbeServerTlsIdentity(SOCKET sock,
     SSL_CTX_set_verify(sslCtx, SSL_VERIFY_NONE, NULL);
     SSL_CTX_set_options(sslCtx, SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3);
     if (SSL_CTX_set_cipher_list(sslCtx, "DEFAULT:!aNULL:!eNULL") != 1) {
+        result = PLT_TLS_PROBE_CRYPTO_ERROR;
+        goto cleanup;
+    }
+
+    if (!configureClientCredentials(sslCtx, clientCertPem, clientKeyPem)) {
         result = PLT_TLS_PROBE_CRYPTO_ERROR;
         goto cleanup;
     }

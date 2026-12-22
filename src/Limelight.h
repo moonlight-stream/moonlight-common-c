@@ -1239,14 +1239,25 @@ typedef struct _SERVER_IDENTITY {
     const char* peerCertChainPem;
 } SERVER_IDENTITY, *PSERVER_IDENTITY;
 
+typedef struct _SERVER_IDENTITY_CONFIG {
+    // Unbracketed server IP address (IPv4 or IPv6 literal) or DNS hostname.
+    const char* address;
+
+    // Server HTTPS port (from /serverinfo HttpsPort).
+    uint16_t httpsPort;
+
+    // Total timeout in milliseconds for TCP connect and TLS handshake (0 = 5000 ms).
+    uint32_t timeoutMs;
+
+    // Required PEM-encoded client certificate (or chain) and matching private key
+    // to present if the server requests mTLS client authentication.
+    const char* clientCertPem;
+    const char* clientKeyPem;
+} SERVER_IDENTITY_CONFIG, *PSERVER_IDENTITY_CONFIG;
+
 // Connects to the server's HTTPS port, completes a TLS handshake to prove the
 // server possesses the private key for its leaf certificate, and computes a
-// deterministic local ID string for indexing the host:
-//
-// - address: unbracketed server IP address (IPv4 or IPv6 literal) or DNS hostname.
-// - httpsPort: server HTTPS port (from /serverinfo HttpsPort).
-// - timeoutMs: total timeout in milliseconds for TCP connect and TLS handshake (0 = 5000 ms).
-// - identity: receives the allocated SERVER_IDENTITY on non-negative return.
+// deterministic local ID string for indexing the host.
 //
 // This function does NOT validate CA trust. On LI_SID_VERIFY_TRUST, the caller
 // must validate identity->peerCertChainPem against its CA trust store and the
@@ -1254,7 +1265,7 @@ typedef struct _SERVER_IDENTITY {
 //
 // This function is thread-safe. On non-negative return, *identity must be freed
 // by calling LiFreeServerIdentity().
-int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t timeoutMs, PSERVER_IDENTITY* identity);
+int LiFetchServerIdentity(const SERVER_IDENTITY_CONFIG* config, PSERVER_IDENTITY* identity);
 
 // Computes a SERVER_IDENTITY offline from a PEM-encoded server certificate
 // (or certificate chain, leaf certificate first) without opening a network

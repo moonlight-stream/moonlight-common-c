@@ -1720,7 +1720,7 @@ static int mapTlsProbeError(int probeStatus) {
     return LI_SID_FAILED;
 }
 
-int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t timeoutMs, PSERVER_IDENTITY* identity)
+int LiFetchServerIdentity(const SERVER_IDENTITY_CONFIG* config, PSERVER_IDENTITY* identity)
 {
     uint32_t effectiveTimeoutMs;
     uint64_t deadlineMs;
@@ -1747,11 +1747,14 @@ int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t time
 
     *identity = NULL;
 
-    if (address == NULL || httpsPort == 0) {
+    if (config == NULL ||
+        config->address == NULL || config->httpsPort == 0 ||
+        config->clientCertPem == NULL || config->clientCertPem[0] == '\0' ||
+        config->clientKeyPem == NULL || config->clientKeyPem[0] == '\0') {
         return LI_SID_FAILED;
     }
 
-    if (!canonicalizeServerAddress(address, &canonicalAddr, &verifyHost, &isIpLiteral)) {
+    if (!canonicalizeServerAddress(config->address, &canonicalAddr, &verifyHost, &isIpLiteral)) {
         return LI_SID_FAILED;
     }
 
@@ -1761,10 +1764,10 @@ int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t time
     }
     socketsInitialized = true;
 
-    effectiveTimeoutMs = (timeoutMs != 0) ? timeoutMs : PAIRING_REQUEST_TIMEOUT_MS;
+    effectiveTimeoutMs = (config->timeoutMs != 0) ? config->timeoutMs : PAIRING_REQUEST_TIMEOUT_MS;
     deadlineMs = LiGetMillis() + effectiveTimeoutMs;
 
-    if (resolveHostName(address, AF_UNSPEC, httpsPort, &addr, &addrLen) != 0) {
+    if (resolveHostName(config->address, AF_UNSPEC, config->httpsPort, &addr, &addrLen) != 0) {
         result = LI_SID_CONNECT_FAILED;
         goto cleanup;
     }
@@ -1783,7 +1786,7 @@ int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t time
         connectTimeoutSec = (uint64_t)(INT_MAX / 1000);
     }
 
-    sock = connectTcpSocket(&addr, addrLen, httpsPort, (int)connectTimeoutSec);
+    sock = connectTcpSocket(&addr, addrLen, config->httpsPort, (int)connectTimeoutSec);
     if (sock == INVALID_SOCKET) {
         result = LI_SID_CONNECT_FAILED;
         goto cleanup;
@@ -1802,6 +1805,8 @@ int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t time
                                             isIpLiteral ? NULL : canonicalAddr,
                                             verifyHost,
                                             isIpLiteral,
+                                            config->clientCertPem,
+                                            config->clientKeyPem,
                                             remainingMs > UINT32_MAX ? UINT32_MAX : (uint32_t)remainingMs,
                                             &isSelfSigned,
                                             hash,
@@ -1816,7 +1821,7 @@ int LiFetchServerIdentity(const char* address, uint16_t httpsPort, uint32_t time
                                  hash,
                                  hashLen,
                                  canonicalAddr,
-                                 httpsPort,
+                                 config->httpsPort,
                                  peerCertChainPem,
                                  identity);
     peerCertChainPem = NULL;
