@@ -61,6 +61,7 @@ static bool ensurePsaCryptoInit(void) {
 #include <openssl/rsa.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
 #include <openssl/x509v3.h>
 #endif
 
@@ -1615,8 +1616,8 @@ bool PltVerifySignature(PPLT_CERT cert,
 
 static bool isSingleSelfSignedCert(X509* leafCert, STACK_OF(X509)* chain) {
     int chainLen = (chain != NULL) ? sk_X509_num(chain) : 1;
-    X509_NAME* subject;
-    X509_NAME* issuer;
+    const X509_NAME* subject;
+    const X509_NAME* issuer;
     EVP_PKEY* pubKey;
     bool selfSigned;
 
@@ -1670,25 +1671,57 @@ static char* serializeCertChainPem(X509* leafCert, STACK_OF(X509)* chain) {
     return pem;
 }
 
+static int hostMatchOnlyVerifyCb(int ok, X509_STORE_CTX* ctx) {
+    if (!ok) {
+        int err = X509_STORE_CTX_get_error(ctx);
+        if (err == X509_V_ERR_HOSTNAME_MISMATCH || err == X509_V_ERR_IP_ADDRESS_MISMATCH) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static bool certMatchesHost(X509* leafCert, const char* verifyHost, bool verifyHostIsIp) {
-    int match;
+    X509_STORE* store = NULL;
+    X509_STORE_CTX* ctx = NULL;
+    X509_VERIFY_PARAM* param;
+    bool matched = false;
 
     if (verifyHost == NULL || verifyHost[0] == '\0') {
         return false;
     }
 
-    if (verifyHostIsIp) {
-        match = X509_check_ip_asc(leafCert, verifyHost, 0);
-    }
-    else {
-        match = X509_check_host(leafCert,
-                                verifyHost,
-                                strlen(verifyHost),
-                                X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS,
-                                NULL);
+    store = X509_STORE_new();
+    ctx = X509_STORE_CTX_new();
+    if (store == NULL || ctx == NULL || X509_STORE_CTX_init(ctx, store, leafCert, NULL) != 1) {
+        goto cleanup;
     }
 
-    return match == 1;
+    param = X509_STORE_CTX_get0_param(ctx);
+    if (param == NULL) {
+        goto cleanup;
+    }
+
+    if (verifyHostIsIp) {
+        if (X509_VERIFY_PARAM_set1_ip_asc(param, verifyHost) != 1) {
+            goto cleanup;
+        }
+    }
+    else {
+        X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+        if (X509_VERIFY_PARAM_set1_host(param, verifyHost, strlen(verifyHost)) != 1) {
+            goto cleanup;
+        }
+    }
+
+    X509_STORE_CTX_set_verify_cb(ctx, hostMatchOnlyVerifyCb);
+    matched = (X509_verify_cert(ctx) == 1);
+
+cleanup:
+    X509_STORE_CTX_free(ctx);
+    X509_STORE_free(store);
+    ERR_clear_error();
+    return matched;
 }
 
 static int inspectPeerCertChain(X509* leafCert,
@@ -1707,7 +1740,11 @@ static int inspectPeerCertChain(X509* leafCert,
     *outChainPem = NULL;
 
     if (isSingleSelfSignedCert(leafCert, chain)) {
+#if (OPENSSL_VERSION_NUMBER >= 0x30000000L)
+        const X509_PUBKEY* xpk = X509_get_X509_PUBKEY(leafCert);
+#else
         X509_PUBKEY* xpk = X509_get_X509_PUBKEY(leafCert);
+#endif
         int spkiLen = (xpk != NULL) ? i2d_X509_PUBKEY(xpk, NULL) : -1;
         unsigned char* derPtr;
 
