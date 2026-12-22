@@ -1764,21 +1764,15 @@ int LiFetchServerIdentity(const SERVER_IDENTITY_CONFIG* config, PSERVER_IDENTITY
     }
     socketsInitialized = true;
 
-    effectiveTimeoutMs = (config->timeoutMs != 0) ? config->timeoutMs : PAIRING_REQUEST_TIMEOUT_MS;
-    deadlineMs = LiGetMillis() + effectiveTimeoutMs;
-
     if (resolveHostName(config->address, AF_UNSPEC, config->httpsPort, &addr, &addrLen) != 0) {
         result = LI_SID_CONNECT_FAILED;
         goto cleanup;
     }
 
-    now = LiGetMillis();
-    if (now >= deadlineMs) {
-        result = LI_SID_CONNECT_FAILED;
-        goto cleanup;
-    }
-    remainingMs = deadlineMs - now;
-    connectTimeoutSec = (remainingMs + 999) / 1000;
+    effectiveTimeoutMs = (config->timeoutMs != 0) ? config->timeoutMs : PAIRING_REQUEST_TIMEOUT_MS;
+    deadlineMs = LiGetMillis() + effectiveTimeoutMs;
+
+    connectTimeoutSec = ((uint64_t)effectiveTimeoutMs + 999) / 1000;
     if (connectTimeoutSec < 1) {
         connectTimeoutSec = 1;
     }
