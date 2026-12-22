@@ -1125,6 +1125,16 @@ typedef struct _PAIRING_CONFIG {
     // Skipping /serverinfo also skips GFE MJOLNIR detection, so callers providing
     // appVersion must pass the appropriate uniqueId for GFE vs Sunshine.
     const char* appVersion;
+
+    // Optional server identity verification.
+    // If expectedServerId is provided, pairing verifies that the server's
+    // plaincert matches expectedServerId immediately upon receiving it
+    // (aborting with /unpair and LI_PS_SERVER_ID_MISMATCH if it does not).
+    // serverAddress and httpsPort are required if expectedServerId is a
+    // CA-issued server ID (LI_SID_PREFIX_CA).
+    const char* expectedServerId;
+    const char* serverAddress;
+    uint16_t httpsPort;
 } PAIRING_CONFIG, *PPAIRING_CONFIG;
 
 PPAIRING_CONTEXT LiAllocatePairingContext(const PAIRING_CONFIG* config);
@@ -1137,15 +1147,21 @@ typedef struct _HTTP_REQUEST_DATA {
     // URL-encoded query string without leading '?' (may be NULL if empty)
     const char* query;
 
-    // If true, send over HTTPS to the host's HTTPS port using mTLS and the
-    // pinned certificate from unverifiedCertPem. If false, send over HTTP to
-    // the host's HTTP port.
+    // If true, send over HTTPS to the host's HTTPS port using mTLS. If
+    // unverifiedCertPem is non-NULL, temporarily pin it for TLS verification
+    // of the request; if NULL (CA-issued cert), enforce standard OS CA and
+    // hostname validation instead. If false, send over HTTP to the host's
+    // HTTP port.
     bool useHttps;
 
     // When populated on an HTTPS request (useHttps == true), the client
-    // should temporarily pin this cert for TLS verification of the request.
-    // It should NOT permanently trust this cert until pairing completes
-    // with LI_PS_OK.
+    // should temporarily pin this self-signed cert for TLS verification of
+    // the request. It should NOT permanently trust this cert until pairing
+    // completes with LI_PS_OK.
+    //
+    // When NULL on an HTTPS request (CA-issued cert), the client should
+    // enforce full OS CA and hostname validation and must NOT pin a server
+    // certificate when pairing completes.
     //
     // For all HTTPS requests, the client must also present its own
     // client certificate and private key (mTLS).
@@ -1171,6 +1187,7 @@ typedef struct _HTTP_REQUEST_DATA {
 #define LI_PS_MISSING_RESP        -5
 #define LI_PS_ALREADY_IN_PROGRESS -6
 #define LI_PS_SERVER_ERROR        -7
+#define LI_PS_SERVER_ID_MISMATCH  -8
 
 // This function runs the pairing state machine.
 //

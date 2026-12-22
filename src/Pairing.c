@@ -41,10 +41,14 @@ struct _PAIRING_CONTEXT {
     char* clientDeviceName;
     char* pin;
     char* clientCertPem;
+    char* expectedServerId;
+    char* serverAddress;
+    uint16_t httpsPort;
 
     PAIRING_STAGE stage;
     int terminalStatus;
     bool unpairNeeded;
+    bool pinServerCert;
 
     PPLT_CERT clientCert;
     PPLT_PRIVATE_KEY clientKey;
@@ -731,6 +735,31 @@ PPAIRING_CONTEXT LiAllocatePairingContext(const PAIRING_CONFIG* config) {
     ctx->clientDeviceName = strdup(deviceName);
     ctx->pin = strdup(config->pin);
     ctx->clientCertPem = strdup(config->clientCertPem);
+    ctx->pinServerCert = true;
+    ctx->httpsPort = config->httpsPort;
+
+    if (config->expectedServerId != NULL && config->expectedServerId[0] != '\0') {
+        ctx->expectedServerId = strdup(config->expectedServerId);
+        if (ctx->expectedServerId == NULL) {
+            LiFreePairingContext(ctx);
+            return NULL;
+        }
+    }
+
+    if (config->serverAddress != NULL && config->serverAddress[0] != '\0') {
+        ctx->serverAddress = strdup(config->serverAddress);
+        if (ctx->serverAddress == NULL) {
+            LiFreePairingContext(ctx);
+            return NULL;
+        }
+    }
+
+    if (ctx->expectedServerId != NULL &&
+        strncmp(ctx->expectedServerId, LI_SID_PREFIX_CA, strlen(LI_SID_PREFIX_CA)) == 0 &&
+        (ctx->serverAddress == NULL || ctx->httpsPort == 0)) {
+        LiFreePairingContext(ctx);
+        return NULL;
+    }
 
     if (ctx->uniqueId == NULL || ctx->clientDeviceName == NULL ||
         ctx->pin == NULL || ctx->clientCertPem == NULL) {
@@ -773,6 +802,8 @@ void LiFreePairingContext(PPAIRING_CONTEXT ctx) {
     free(ctx->clientDeviceName);
     freeZeroString(ctx->pin);
     free(ctx->clientCertPem);
+    free(ctx->expectedServerId);
+    free(ctx->serverAddress);
     free(ctx->serverCertPem);
 
     PltSecureZero(ctx->aesKey, sizeof(ctx->aesKey));
@@ -971,6 +1002,26 @@ static int handleClientChallengeStage(PPAIRING_CONTEXT ctx,
 
     ctx->serverCertPem = (char*)serverCertBytes;
     serverCertBytes = NULL;
+
+    if (ctx->expectedServerId != NULL) {
+        PSERVER_IDENTITY certIdentity = NULL;
+        int idStatus = LiComputeServerIdentityFromCert(ctx->serverCertPem,
+                                                       ctx->serverAddress,
+                                                       ctx->httpsPort,
+                                                       &certIdentity);
+        if ((idStatus != LI_SID_OK && idStatus != LI_SID_VERIFY_TRUST) ||
+            certIdentity == NULL ||
+            certIdentity->serverId == NULL ||
+            strcmp(certIdentity->serverId, ctx->expectedServerId) != 0) {
+            Limelog("Pairing certificate identity mismatch (status=%d)\n", idStatus);
+            LiFreeServerIdentity(certIdentity);
+            ret = LI_PS_SERVER_ID_MISMATCH;
+            goto cleanup;
+        }
+
+        ctx->pinServerCert = (idStatus == LI_SID_OK);
+        LiFreeServerIdentity(certIdentity);
+    }
 
     if (!PltGenerateRandomData(ctx->randomChallenge, PAIRING_CHALLENGE_LEN)) {
         ret = LI_PS_CRYPTO_ERROR;
@@ -1217,7 +1268,7 @@ static int handlePairChallengeStage(PPAIRING_CONTEXT ctx,
                           nextRequest,
                           PAIRING_STAGE_COMPLETE,
                           true,
-                          ctx->serverCertPem,
+                          ctx->pinServerCert ? ctx->serverCertPem : NULL,
                           PAIRING_REQUEST_TIMEOUT_MS,
                           "phrase=pairchallenge");
     if (ret == LI_PS_SEND_REQ) {
