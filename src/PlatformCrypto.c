@@ -46,11 +46,14 @@ static bool ensurePsaCryptoInit(void) {
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
-#if (OPENSSL_VERSION_NUMBER >= 0x10100000L) && !defined(OPENSSL_NO_EC)
+#if !defined(OPENSSL_NO_EC)
 #include <openssl/ec.h>
 #endif
 #include <openssl/objects.h>
 #include <openssl/opensslv.h>
+#if (OPENSSL_VERSION_NUMBER < 0x10101000L)
+#error OpenSSL 1.1.1 or later is required
+#endif
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/core_names.h>
 #include <openssl/encoder.h>
@@ -909,32 +912,6 @@ struct _PLT_PRIVATE_KEY {
     EVP_PKEY* pkey;
 };
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-#define EVP_MD_CTX_new() EVP_MD_CTX_create()
-#define EVP_MD_CTX_free(ctx) EVP_MD_CTX_destroy((ctx))
-#define X509_getm_notBefore(x) X509_get_notBefore((x))
-#define X509_getm_notAfter(x) X509_get_notAfter((x))
-#define ASN1_STRING_get0_data(x) ASN1_STRING_data((ASN1_STRING*)(x))
-
-static inline void X509_get0_signature(const ASN1_BIT_STRING** psig, const X509_ALGOR** palg, const X509* x) {
-    if (psig != NULL) {
-        *psig = x->signature;
-    }
-    if (palg != NULL) {
-        *palg = x->sig_alg;
-    }
-}
-#endif
-
-#if (OPENSSL_VERSION_NUMBER < 0x10101000L)
-#define EVP_DigestVerify(ctx, sigret, siglen, tbs, tbslen) \
-    (EVP_DigestVerifyUpdate((ctx), (tbs), (tbslen)) > 0 ? \
-     EVP_DigestVerifyFinal((ctx), (unsigned char*)(sigret), (siglen)) : -1)
-#define EVP_DigestSign(ctx, sigret, siglen, tbs, tbslen) \
-    (((sigret) == NULL || EVP_DigestSignUpdate((ctx), (tbs), (tbslen)) > 0) ? \
-     EVP_DigestSignFinal((ctx), (sigret), (siglen)) : 0)
-#endif
-
 #if (OPENSSL_VERSION_NUMBER < 0x30000000L)
 #define EVP_MD_get_size(md) EVP_MD_size((md))
 #define EVP_PKEY_get_bits(pkey) EVP_PKEY_bits((pkey))
@@ -958,7 +935,7 @@ static inline EVP_PKEY* EVP_RSA_gen(int bits) {
     return pk;
 }
 
-#if (OPENSSL_VERSION_NUMBER >= 0x10100000L) && !defined(OPENSSL_NO_EC)
+#if !defined(OPENSSL_NO_EC)
 static inline EVP_PKEY* EVP_EC_gen(const char* curve) {
     EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
     EVP_PKEY* pk = NULL;
@@ -986,11 +963,7 @@ static inline EVP_PKEY* EVP_EC_gen(const char* curve) {
 #endif
 
 static BIO* createBioFromBuffer(const char* data, size_t len) {
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    return BIO_new_mem_buf((void*)data, (int)len);
-#else
     return BIO_new_mem_buf(data, (int)len);
-#endif
 }
 
 static const EVP_MD* getDigestForKey(EVP_PKEY* pkey) {
@@ -1040,7 +1013,7 @@ static const EVP_MD* getDigestForKey(EVP_PKEY* pkey) {
         }
     }
 
-    // Enforce >= 256-bit digest (OpenSSL 1.0.x defaults RSA to SHA-1)
+    // Enforce >= 256-bit digest
     if (md != NULL && EVP_MD_get_size(md) >= 32) {
         return md;
     }
@@ -1273,10 +1246,10 @@ PPLT_PRIVATE_KEY PltGenerateEcPrivateKey(const char* curve) {
         return NULL;
     }
 
-#if (OPENSSL_VERSION_NUMBER >= 0x10100000L) && !defined(OPENSSL_NO_EC)
+#if !defined(OPENSSL_NO_EC)
     return wrapEvpPrivateKey(EVP_EC_gen(curve));
 #else
-    Limelog("Custom client key algorithm EC requires OpenSSL 1.1+\n");
+    Limelog("Custom client key algorithm EC is not supported by this OpenSSL build\n");
     return NULL;
 #endif
 }
@@ -1347,11 +1320,7 @@ static bool addCertExtension(X509* cert, X509V3_CTX* ctx, int nid, const char* v
     X509_EXTENSION* ext;
     int added;
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    ext = X509V3_EXT_nconf_nid(NULL, ctx, nid, (char*)value);
-#else
     ext = X509V3_EXT_nconf_nid(NULL, ctx, nid, value);
-#endif
     if (ext == NULL) {
         return false;
     }
@@ -1889,11 +1858,7 @@ int PltProbeServerTlsIdentity(SOCKET sock,
         return PLT_TLS_PROBE_TLS_FAILED;
     }
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    sslCtx = SSL_CTX_new(SSLv23_client_method());
-#else
     sslCtx = SSL_CTX_new(TLS_client_method());
-#endif
     if (sslCtx == NULL) {
         return PLT_TLS_PROBE_CRYPTO_ERROR;
     }
@@ -1922,11 +1887,7 @@ int PltProbeServerTlsIdentity(SOCKET sock,
 
 #ifdef SSL_CTRL_SET_TLSEXT_HOSTNAME
     if (sniHost != NULL && sniHost[0] != '\0') {
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-        if (SSL_set_tlsext_host_name(ssl, (char*)sniHost) != 1) {
-#else
         if (SSL_set_tlsext_host_name(ssl, sniHost) != 1) {
-#endif
             result = PLT_TLS_PROBE_CRYPTO_ERROR;
             goto cleanup;
         }
