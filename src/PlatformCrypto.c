@@ -1654,19 +1654,20 @@ static int hostMatchOnlyVerifyCb(int ok, X509_STORE_CTX* ctx) {
     return 1;
 }
 
-static bool certMatchesHost(X509* leafCert, const char* verifyHost, bool verifyHostIsIp) {
+static int certMatchesHost(X509* leafCert, STACK_OF(X509)* chain, const char* verifyHost, bool verifyHostIsIp) {
     X509_STORE* store = NULL;
     X509_STORE_CTX* ctx = NULL;
     X509_VERIFY_PARAM* param;
-    bool matched = false;
+    int verifyResult;
+    int result = PLT_TLS_PROBE_CRYPTO_ERROR;
 
     if (verifyHost == NULL || verifyHost[0] == '\0') {
-        return false;
+        return PLT_TLS_PROBE_HOST_MISMATCH;
     }
 
     store = X509_STORE_new();
     ctx = X509_STORE_CTX_new();
-    if (store == NULL || ctx == NULL || X509_STORE_CTX_init(ctx, store, leafCert, NULL) != 1) {
+    if (store == NULL || ctx == NULL || X509_STORE_CTX_init(ctx, store, leafCert, chain) != 1) {
         goto cleanup;
     }
 
@@ -1688,13 +1689,22 @@ static bool certMatchesHost(X509* leafCert, const char* verifyHost, bool verifyH
     }
 
     X509_STORE_CTX_set_verify_cb(ctx, hostMatchOnlyVerifyCb);
-    matched = (X509_verify_cert(ctx) == 1);
+    verifyResult = X509_verify_cert(ctx);
+    if (verifyResult == 1) {
+        result = PLT_TLS_PROBE_OK;
+    }
+    else if (verifyResult == 0) {
+        int err = X509_STORE_CTX_get_error(ctx);
+        if (err == X509_V_ERR_HOSTNAME_MISMATCH || err == X509_V_ERR_IP_ADDRESS_MISMATCH) {
+            result = PLT_TLS_PROBE_HOST_MISMATCH;
+        }
+    }
 
 cleanup:
     X509_STORE_CTX_free(ctx);
     X509_STORE_free(store);
     ERR_clear_error();
-    return matched;
+    return result;
 }
 
 static int inspectPeerCertChain(X509* leafCert,
@@ -1740,8 +1750,11 @@ static int inspectPeerCertChain(X509* leafCert,
         free(spkiDer);
         *isSelfSigned = true;
     }
-    else if (verifyHost != NULL && !certMatchesHost(leafCert, verifyHost, verifyHostIsIp)) {
-        return PLT_TLS_PROBE_HOST_MISMATCH;
+    else if (verifyHost != NULL) {
+        int matchStatus = certMatchesHost(leafCert, chain, verifyHost, verifyHostIsIp);
+        if (matchStatus != PLT_TLS_PROBE_OK) {
+            return matchStatus;
+        }
     }
 
     chainPem = serializeCertChainPem(leafCert, chain);
