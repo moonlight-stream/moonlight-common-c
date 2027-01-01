@@ -96,6 +96,9 @@ typedef struct _NV_SCROLL_PACKET {
     short zero3;
 } NV_SCROLL_PACKET, *PNV_SCROLL_PACKET;
 
+// Experimental, negotiated separately from touchscreen and trackpad contacts.
+#define SS_MAC_GESTURE_MAGIC 0x3154474D // MGT1
+
 #define SS_HSCROLL_MAGIC 0x55000001
 typedef struct _SS_HSCROLL_PACKET {
     NV_INPUT_HEADER header;

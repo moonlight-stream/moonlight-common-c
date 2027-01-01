@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.15...4.0)
+project(moonlight-input-tests LANGUAGES C)
+
+# Build explicitly with cmake -S tests -B build-tests. No changes to embedders.
+set(CMAKE_C_STANDARD 11)
+set(BUILD_SHARED_LIBS OFF)
+add_subdirectory(.. common)
+find_package(Threads REQUIRED)
+enable_testing()
+add_executable(mac-gesture-test test_mac_gesture.c)
+target_compile_definitions(mac-gesture-test PRIVATE HAS_SOCKLEN_T)
+target_link_libraries(mac-gesture-test PRIVATE moonlight-common-c enet Threads::Threads)
+if(APPLE)
+  target_link_libraries(mac-gesture-test PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
+add_test(NAME mac-gesture COMMAND mac-gesture-test)
+set_tests_properties(mac-gesture PROPERTIES TIMEOUT 10)

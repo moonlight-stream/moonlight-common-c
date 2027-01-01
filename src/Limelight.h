@@ -728,6 +728,17 @@ int LiSendPenEvent(uint8_t eventType, uint8_t toolType, uint8_t penButtons,
                    float contactAreaMajor, float contactAreaMinor,
                    uint16_t rotation, uint8_t tilt);
 
+// Experimental macOS gesture forwarding. Only enable capture when the current
+// input stream has negotiated this extension and the user has opted in.
+// See docs/mac-gestures.md for the fixed little-endian MGT1 record layout.
+#define LI_MAC_GESTURE_MAX_SIZE 296
+bool LiSupportsMacGestureEvents(void);
+
+// Queue one complete numeric record, or (NULL, 0) to cancel all active gestures.
+// The data is copied synchronously. Zero means queued (not delivered). On error
+// the caller should leave the event local and cancel any in-flight sequence.
+int LiSendMacGestureEvent(const uint8_t* data, size_t length);
+
 // This function queues a mouse button event to be sent to the remote server.
 #define BUTTON_ACTION_PRESS 0x07
 #define BUTTON_ACTION_RELEASE 0x08
