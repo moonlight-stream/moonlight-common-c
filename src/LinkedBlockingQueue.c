@@ -1,4 +1,5 @@
 #include "LinkedBlockingQueue.h"
+#include <limits.h>
 
 // Destroy the linked blocking queue and associated mutex and event
 PLINKED_BLOCKING_QUEUE_ENTRY LbqDestroyLinkedBlockingQueue(PLINKED_BLOCKING_QUEUE queueHead) {
@@ -84,7 +85,7 @@ int LbqGetItemCount(PLINKED_BLOCKING_QUEUE queueHead) {
     return atomic_load_explicit(&queueHead->currentSize, memory_order_acquire);
 }
 
-int LbqOfferQueueItem(PLINKED_BLOCKING_QUEUE queueHead, void* data, PLINKED_BLOCKING_QUEUE_ENTRY entry) {
+static int offerQueueItem(PLINKED_BLOCKING_QUEUE queueHead, void* data, PLINKED_BLOCKING_QUEUE_ENTRY entry, bool allowExtraSlot) {
     bool wasEmpty;
     
     entry->flink = NULL;
@@ -97,7 +98,13 @@ int LbqOfferQueueItem(PLINKED_BLOCKING_QUEUE queueHead, void* data, PLINKED_BLOC
         return LBQ_INTERRUPTED;
     }
 
-    if (queueHead->currentSize == queueHead->sizeBound) {
+    // Check and append under the same lock so concurrent producers cannot
+    // spend the extra slot twice. No queue-wide limit change or reordering.
+    int limit = queueHead->sizeBound;
+    if (allowExtraSlot && limit < INT_MAX) {
+        limit++;
+    }
+    if (queueHead->currentSize >= limit) {
         PltUnlockMutex(&queueHead->mutex);
         return LBQ_BOUND_EXCEEDED;
     }
@@ -125,6 +132,14 @@ int LbqOfferQueueItem(PLINKED_BLOCKING_QUEUE queueHead, void* data, PLINKED_BLOC
     PltSignalConditionVariable(&queueHead->cond);
 
     return LBQ_SUCCESS;
+}
+
+int LbqOfferQueueItem(PLINKED_BLOCKING_QUEUE queueHead, void* data, PLINKED_BLOCKING_QUEUE_ENTRY entry) {
+    return offerQueueItem(queueHead, data, entry, false);
+}
+
+int LbqOfferQueueItemWithExtraSlot(PLINKED_BLOCKING_QUEUE queueHead, void* data, PLINKED_BLOCKING_QUEUE_ENTRY entry) {
+    return offerQueueItem(queueHead, data, entry, true);
 }
 
 // This must be synchronized with LbqFlushQueueItems by the caller

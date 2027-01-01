@@ -1254,6 +1254,45 @@ int LiSendHScrollEvent(signed char scrollClicks) {
     return LiSendHighResHScrollEvent(scrollClicks * LI_WHEEL_DELTA);
 }
 
+bool LiSupportsMacGestureEvents(void) {
+    return atomic_load_explicit(&initialized, memory_order_acquire) &&
+           IS_SUNSHINE() && MacGestureEventsSupported;
+}
+
+int LiSendMacGestureEvent(const uint8_t* data, size_t length) {
+    if (!atomic_load_explicit(&initialized, memory_order_acquire)) {
+        return -2;
+    }
+    if (!LiSupportsMacGestureEvents()) {
+        return LI_ERR_UNSUPPORTED;
+    }
+    if (data ? length != LI_MAC_GESTURE_MAX_SIZE : length != 0) {
+        return -1;
+    }
+
+    PPACKET_HOLDER holder = allocatePacketHolder(length);
+    if (!holder) {
+        return -1;
+    }
+    // Gesture updates can contain incremental deltas. Send them in order
+    // with clicks and do not coalesce or drop intermediate phases.
+    holder->channelId = CTRL_CHANNEL_MOUSE;
+    holder->enetPacketFlags = ENET_PACKET_FLAG_RELIABLE;
+    holder->packet.header.size = BE32((uint32_t)length + sizeof(uint32_t));
+    holder->packet.header.magic = LE32(SS_MAC_GESTURE_MAGIC);
+    if (length) {
+        memcpy((uint8_t*)holder + offsetof(PACKET_HOLDER, packet) + sizeof(NV_INPUT_HEADER), data, length);
+    }
+    // A focus loss can be the last event before the tap is destroyed. Keep
+    // a single extra slot for cancel; the normal input limit is unchanged.
+    int err = length ? LbqOfferQueueItem(&packetQueue, holder, &holder->entry) :
+                       LbqOfferQueueItemWithExtraSlot(&packetQueue, holder, &holder->entry);
+    if (err != LBQ_SUCCESS) {
+        freePacketHolder(holder);
+    }
+    return err;
+}
+
 int LiSendTouchEvent(uint8_t eventType, uint32_t pointerId, float x, float y, float pressureOrDistance,
                      float contactAreaMajor, float contactAreaMinor, uint16_t rotation) {
     PPACKET_HOLDER holder;

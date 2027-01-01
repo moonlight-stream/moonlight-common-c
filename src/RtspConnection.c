@@ -733,6 +733,27 @@ static bool parseUrlAddrFromRtspUrlString(const char* rtspUrlString, char* desti
     return true;
 }
 
+// Accept exactly one complete v1 attribute, not a prefix or a conflicting
+// second version. Older hosts do not advertise the extension.
+static void setMacGestureSupport(const char* sdp) {
+    const char key[] = "a=x-ss-general.macGestureEvents:";
+    const size_t keyLength = sizeof(key) - 1;
+    bool found = false;
+    while (sdp && *sdp) {
+        size_t n = strcspn(sdp, "\r\n");
+        if (n >= keyLength && !memcmp(sdp, key, keyLength)) {
+            if (found || n != keyLength + 1 || sdp[keyLength] != '1') {
+                found = false;
+                break;
+            }
+            found = true;
+        }
+        sdp += n;
+        sdp += strspn(sdp, "\r\n");
+    }
+    MacGestureEventsSupported = found;
+}
+
 // SDP attributes are in the form:
 // a=x-nv-bwe.bwuSafeZoneLowLimit:70\r\n
 bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* val) {
@@ -792,6 +813,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     LC_ASSERT(RtspPortNumber != 0);
 
     // Initialize global state
+    MacGestureEventsSupported = false;
     currentSeqNumber = 1;
     hasSessionId = false;
     AudioEncryptionEnabled = false;
@@ -898,6 +920,8 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         if (!ReferenceFrameInvalidationSupported) {
             Limelog("Reference frame invalidation is not supported by this host\n");
         }
+
+        setMacGestureSupport(response.payload);
 
         // Look for the Sunshine feature flags in the SDP attributes
         if (!parseSdpAttributeToUInt(response.payload, "x-ss-general.featureFlags", &SunshineFeatureFlags)) {
